@@ -46,9 +46,12 @@ async function lookupIp(ip) {
 app.post('/collect', async (req, res) => {
   res.setHeader('Access-Control-Allow-Origin', '*');
   const ip = getClientIp(req);
-  const { page, referrer } = req.body || {};
+  const { page, referrer, preciseLat, preciseLng, preciseAccuracy } = req.body || {};
   const geo = await lookupIp(ip);
-  visits.unshift({ time: new Date().toISOString(), ip, page, referrer, ...geo });
+  visits.unshift({
+    time: new Date().toISOString(), ip, page, referrer, ...geo,
+    preciseLat: preciseLat ?? '', preciseLng: preciseLng ?? '', preciseAccuracy: preciseAccuracy ?? ''
+  });
   res.sendStatus(204);
 });
 

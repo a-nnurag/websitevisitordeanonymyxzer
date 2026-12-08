@@ -14,7 +14,7 @@
   <h1>Visitors</h1>
   <table id="visits">
     <thead>
-      <tr><th>Time</th><th>Company / Org</th><th>City</th><th>Region</th><th>Country</th><th>Postal</th><th>Lat,Lng</th><th>Timezone</th><th>Page</th><th>Referrer</th><th>IP</th></tr>
+      <tr><th>Time</th><th>Company / Org</th><th>City</th><th>Region</th><th>Country</th><th>Postal</th><th>IP-based Lat,Lng</th><th>Timezone</th><th>Precise Lat,Lng (opt-in)</th><th>Page</th><th>Referrer</th><th>IP</th></tr>
     </thead>
     <tbody></tbody>
   </table>
@@ -34,6 +34,7 @@
           <td>${v.postal}</td>
           <td>${v.loc}</td>
           <td>${v.timezone}</td>
+          <td>${v.preciseLat ? v.preciseLat + ',' + v.preciseLng + ' (±' + Math.round(v.preciseAccuracy) + 'm)' : ''}</td>
           <td>${v.page}</td>
           <td>${v.referrer || '(direct)'}</td>
           <td>${v.ip}</td>
