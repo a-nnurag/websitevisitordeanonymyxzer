@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Visitor ID Dashboard</title>
+  <style>
+    body { font-family: sans-serif; margin: 2rem; }
+    table { border-collapse: collapse; width: 100%; }
+    th, td { border: 1px solid #ccc; padding: 6px 10px; text-align: left; font-size: 14px; }
+    th { background: #f0f0f0; }
+  </style>
+</head>
+<body>
+  <h1>Visitors</h1>
+  <table id="visits">
+    <thead>
+      <tr><th>Time</th><th>Company / Org</th><th>City</th><th>Country</th><th>Page</th><th>Referrer</th><th>IP</th></tr>
+    </thead>
+    <tbody></tbody>
+  </table>
+
+  <script>
+    async function load() {
+      const res = await fetch('/api/visits');
+      const visits = await res.json();
+      const tbody = document.querySelector('#visits tbody');
+      tbody.innerHTML = visits.map(v => `
+        <tr>
+          <td>${new Date(v.time).toLocaleTimeString()}</td>
+          <td>${v.org}</td>
+          <td>${v.city}</td>
+          <td>${v.country}</td>
+          <td>${v.page}</td>
+          <td>${v.referrer || '(direct)'}</td>
+          <td>${v.ip}</td>
+        </tr>`).join('');
+    }
+    load();
+    setInterval(load, 3000);
+  </script>
+</body>
+</html>
