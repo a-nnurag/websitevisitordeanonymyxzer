@@ -14,7 +14,7 @@
   <h1>Visitors</h1>
   <table id="visits">
     <thead>
-      <tr><th>Time</th><th>Company / Org</th><th>City</th><th>Country</th><th>Page</th><th>Referrer</th><th>IP</th></tr>
+      <tr><th>Time</th><th>Company / Org</th><th>City</th><th>Region</th><th>Country</th><th>Postal</th><th>Lat,Lng</th><th>Timezone</th><th>Page</th><th>Referrer</th><th>IP</th></tr>
     </thead>
     <tbody></tbody>
   </table>
@@ -29,7 +29,11 @@
           <td>${new Date(v.time).toLocaleTimeString()}</td>
           <td>${v.org}</td>
           <td>${v.city}</td>
+          <td>${v.region}</td>
           <td>${v.country}</td>
+          <td>${v.postal}</td>
+          <td>${v.loc}</td>
+          <td>${v.timezone}</td>
           <td>${v.page}</td>
           <td>${v.referrer || '(direct)'}</td>
           <td>${v.ip}</td>

@@ -27,11 +27,19 @@ async function lookupIp(ip) {
 
   try {
     const res = await fetch(url);
-    if (!res.ok) return { org: 'lookup failed', city: '', country: '' };
+    if (!res.ok) return { org: 'lookup failed', city: '', region: '', country: '', loc: '', timezone: '', postal: '' };
     const data = await res.json();
-    return { org: data.org || 'unknown', city: data.city || '', country: data.country || '' };
+    return {
+      org: data.org || 'unknown',
+      city: data.city || '',
+      region: data.region || '',
+      country: data.country || '',
+      loc: data.loc || '',
+      timezone: data.timezone || '',
+      postal: data.postal || ''
+    };
   } catch {
-    return { org: 'lookup error', city: '', country: '' };
+    return { org: 'lookup error', city: '', region: '', country: '', loc: '', timezone: '', postal: '' };
   }
 }
 
