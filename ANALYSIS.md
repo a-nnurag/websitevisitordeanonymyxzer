@@ -19,6 +19,20 @@ Source: the install snippet plus `https://cdn.snitcher.com/releases/latest/radar
 
 Location is not collected in the browser. The company and city come from the server matching the visitor IP, as in this demo.
 
+## 2b. Algorithms read from the code (SDK version 1.22.23)
+
+Tools: REA `analyze_javascript_application` parsed the file (24,038 AST nodes, no parse failures) but its semantic coverage was partial on minified code and it resolved no network requests; the details below come from reading the code at the relevant spots.
+
+- **Fingerprint:** a 240x60 canvas drawing -> `toDataURL` -> SHA-256 via `crypto.subtle`; WebGL unmasked vendor/renderer; font list; audio; media device counts.
+- **Stable hashing:** objects are serialised with sorted keys before hashing, so key order cannot change the hash.
+- **Device ID:** `device_id`, cookie lifetime 1 year (`31536e6` ms), migrated between storage types.
+- **Sessions:** expire after 30 minutes of inactivity (`18e5` ms).
+- **Delivery:** priority queue (max 200), batches of 25 or every 5 s, `sendBeacon` with a `fetch keepalive` fallback, `credentials: "omit"`.
+- **Bot signals:** `navigator.webdriver`, user-agent vs platform mismatch.
+- **Company reveal:** a client call to `{apiEndpoint}/bp/{profileId}/organisation`; the matching itself is on their servers.
+
+This project now implements the device ID, 30-minute sessions, canvas/GPU fingerprint, `webdriver` flag, reverse DNS and a keyword-based company/ISP/cloud classifier.
+
 ## 3. Consent handling
 - Built-in `giveCookieConsent` / `denyCookieConsent`, plus listeners for Cookiebot, OneTrust and CookieYes. Events such as `consent_denied` suggest it holds back or drops data without consent.
 - This site loads Snitcher only after the visitor clicks Allow, then calls `giveCookieConsent`.
@@ -30,8 +44,8 @@ IP address seen by `radar.snitcher.com` -> IP-to-company database (WHOIS/RDAP, A
 | | This demo | Snitcher Radar |
 |---|---|---|
 | IP and org lookup | ipinfo.io | proprietary IP-to-company data |
-| Fingerprint | none in the Node version (Flask version has one) | canvas, WebGL, audio, hardware |
-| Cookies / IDs | none | first-party cookies and device ID across subdomains |
+| Fingerprint | canvas, WebGL, screen, hardware | canvas, WebGL, audio, fonts, hardware |
+| Cookies / IDs | device ID in localStorage (per site) | first-party cookies and device ID across subdomains |
 | Behaviour | pageviews only | clicks, forms, optional recordings |
 | Precise location | opt-in browser Geolocation | not collected |
 

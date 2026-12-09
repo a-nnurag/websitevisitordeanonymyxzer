@@ -14,7 +14,7 @@
   <h1>Visitors</h1>
   <table id="visits">
     <thead>
-      <tr><th>Time</th><th>Company / Org</th><th>City</th><th>Region</th><th>Country</th><th>Postal</th><th>IP-based Lat,Lng</th><th>Timezone</th><th>Precise Lat,Lng (opt-in)</th><th>Fix source (inferred)</th><th>Connection</th><th>Page</th><th>Referrer</th><th>IP</th></tr>
+      <tr><th>Time</th><th>Company</th><th>Network type</th><th>Visitor</th><th>Sessions</th><th>Recognised by</th><th>Fingerprint</th><th>Bot</th><th>Reverse DNS</th><th>ASN owner</th><th>City</th><th>Region</th><th>Country</th><th>Postal</th><th>IP-based Lat,Lng</th><th>Timezone</th><th>Precise Lat,Lng (opt-in)</th><th>Fix source (inferred)</th><th>Connection</th><th>Page</th><th>Referrer</th><th>IP</th></tr>
     </thead>
     <tbody></tbody>
   </table>
@@ -28,6 +28,14 @@
       tbody.innerHTML = visits.map(v => `
         <tr>
           <td>${e(new Date(v.time).toLocaleTimeString())}</td>
+          <td>${e(v.company || '(not identifiable)')}</td>
+          <td>${e(v.network)}</td>
+          <td>${e(v.deviceId.slice(-6))}</td>
+          <td>${e(v.sessions)}</td>
+          <td>${e(v.matchedBy || 'new')}</td>
+          <td>${e(v.fingerprint.slice(0, 10))}</td>
+          <td>${v.bot ? 'yes' : ''}</td>
+          <td>${e(v.rdns)}</td>
           <td>${e(v.org)}</td>
           <td>${e(v.city)}</td>
           <td>${e(v.region)}</td>

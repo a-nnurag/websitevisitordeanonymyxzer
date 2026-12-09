@@ -1,6 +1,7 @@
 const express = require('express');
 const crypto = require('crypto');
 const net = require('net');
+const dns = require('dns').promises;
 const path = require('path');
 
 const app = express();
@@ -73,15 +74,35 @@ async function lookupIp(ip) {
   }
 }
 
+const resolver = new dns.Resolver({ timeout: 2000, tries: 1 });
+const reverseDns = ip => (isPrivate(ip) ? Promise.resolve('') : resolver.reverse(ip).then(n => n[0] || '', () => ''));
+
+// IP -> company. Only a network that is neither a consumer ISP nor cloud/VPN says anything about an employer.
+// shortcut: keyword match on the ASN owner, misfiles some names; commercial tools use a curated IP-to-company database
+function identify(org) {
+  const name = org.replace(/^AS\d+\s+/, '');
+  if (!/^AS\d+\s/.test(org)) return { network: 'unknown', company: '' };
+  if (/amazon|aws|google|microsoft|azure|digitalocean|ovh|hetzner|linode|akamai|cloudflare|oracle|hosting|data ?cent|vpn|m247/i.test(name)) return { network: 'cloud / VPN', company: '' };
+  if (/telecom|telekom|telecommunication|broadband|jio|airtel|bharti|vodafone|bsnl|cable|fib(er|re)|mobile|wireless|internet|network|communication|comcast|verizon|isp\b/i.test(name)) return { network: 'consumer ISP', company: '' };
+  return { network: 'organisation', company: name };
+}
+
 // CORS * is intentional: the snippet runs on other people's websites and posts here.
 app.post('/collect', async (req, res) => {
   res.setHeader('Access-Control-Allow-Origin', '*');
   const ip = clientIp(req);
   if (limited(ip)) return res.sendStatus(429);
   const { page, referrer, preciseLat, preciseLng, preciseAccuracy, fix, conn } = req.body || {};
-  const geo = await lookupIp(ip);
+  const [geo, rdns] = await Promise.all([lookupIp(ip), reverseDns(ip)]);
+  const deviceId = str(req.body?.deviceId, 40), fingerprint = str(req.body?.fingerprint, 64), sessionId = str(req.body?.sessionId, 40);
+  // Return visitor: the stored ID first; the fingerprint catches cleared storage (identical hardware can collide).
+  const byId = visits.filter(v => deviceId && v.deviceId === deviceId);
+  const earlier = byId.length ? byId : visits.filter(v => fingerprint && v.fingerprint === fingerprint);
+  const sessions = new Set(earlier.map(v => v.sessionId).concat(sessionId)).size;
   visits.unshift({
-    time: new Date().toISOString(), ip, page: str(page), referrer: str(referrer), ...geo,
+    time: new Date().toISOString(), ip, page: str(page), referrer: str(referrer), ...geo, ...identify(geo.org), rdns,
+    deviceId, fingerprint, sessionId, sessions, bot: req.body?.bot === true,
+    matchedBy: byId.length ? 'device ID' : earlier.length ? 'fingerprint' : '',
     preciseLat: num(preciseLat), preciseLng: num(preciseLng), preciseAccuracy: num(preciseAccuracy),
     fix: str(fix, 100), conn: str(conn, 100)
   });

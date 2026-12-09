@@ -3,6 +3,7 @@ process.env.DASHBOARD_PASSWORD = 's3cret';
 const { test, before, after } = require('node:test');
 const assert = require('node:assert');
 
+require('dns').promises.Resolver.prototype.reverse = async () => ['gw.acme.example'];
 const realFetch = global.fetch;
 let base, server;
 before(async () => {
@@ -45,6 +46,45 @@ test('client IP skips private proxy hops (Render sends a 10.x address last)', as
   assert.strictEqual(await ipOf({ 'X-Forwarded-For': '198.51.100.7, 10.29.200.54' }), '198.51.100.7');
   assert.strictEqual(await ipOf({ 'X-Forwarded-For': '203.0.113.200, 198.51.100.8, 10.1.2.3' }), '198.51.100.8'); // client-added left entry ignored
   assert.strictEqual(await ipOf({ 'True-Client-IP': '198.51.100.77', 'X-Forwarded-For': '172.71.1.1, 10.0.0.9' }), '198.51.100.77');
+});
+
+test('recognises return visitors and only names real organisations', async () => {
+  const visit = async (body, org = 'AS64500 Acme Corp') => {
+    const stub = global.fetch;
+    global.fetch = (url, opts) => (String(url).startsWith(base) ? realFetch(url, opts) : Promise.resolve({ ok: true, json: async () => ({ org }) }));
+    await post(body, { 'X-Forwarded-For': '198.51.100.20' });
+    global.fetch = stub;
+    return (await (await fetch(base + '/api/visits', { headers: auth('s3cret') })).json())[0];
+  };
+  let v = await visit({ deviceId: 'd1', sessionId: 's1', fingerprint: 'f1' });
+  assert.deepStrictEqual([v.company, v.network, v.matchedBy, v.sessions, v.rdns], ['Acme Corp', 'organisation', '', 1, 'gw.acme.example']);
+  v = await visit({ deviceId: 'd1', sessionId: 's2', fingerprint: 'f1' }, 'AS55836 Reliance Jio Infocomm Limited');
+  assert.deepStrictEqual([v.company, v.network, v.matchedBy, v.sessions], ['', 'consumer ISP', 'device ID', 2]);
+  v = await visit({ deviceId: 'd2', sessionId: 's3', fingerprint: 'f1' }, 'AS15169 Google LLC'); // storage cleared
+  assert.deepStrictEqual([v.network, v.matchedBy, v.sessions], ['cloud / VPN', 'fingerprint', 3]);
+});
+
+test('snippet sends IDs only after consent', async () => {
+  const code = require('fs').readFileSync(__dirname + '/public/snippet.js', 'utf8');
+  const run = async saved => {
+    const sent = [], scripts = [], store = { 'vid-consent-v2': saved };
+    const ctx = {
+      document: { currentScript: { src: 'https://h/snippet.js' }, referrer: '', head: { appendChild: s => scripts.push(s) }, createElement: () => ({ setAttribute() {} }), addEventListener() {} },
+      location: { href: 'http://x' }, navigator: {}, fetch: async (u, o) => sent.push(JSON.parse(o.body)),
+      localStorage: { getItem: k => store[k] ?? null, setItem: (k, val) => { store[k] = val; } }
+    };
+    ctx.window = ctx;
+    require('vm').runInNewContext(code, ctx);
+    await new Promise(r => setTimeout(r, 20));
+    return { sent, scripts, store };
+  };
+  const yes = await run('yes');
+  assert.ok(yes.sent[0].deviceId && yes.sent[0].sessionId);
+  assert.strictEqual(yes.scripts.length, 1);
+  for (const saved of ['no', null]) {
+    const r = await run(saved);
+    assert.deepStrictEqual([r.sent.length, r.scripts.length, r.store['vid-ids']], [0, 0, undefined]);
+  }
 });
 
 test('collect is rate limited', async () => {

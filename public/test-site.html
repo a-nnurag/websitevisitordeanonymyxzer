@@ -45,8 +45,8 @@
           await fetch(endpoint, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ page: location.href, referrer: document.referrer, preciseLat: pos.latitude,
-              preciseLng: pos.longitude, preciseAccuracy: pos.accuracy, fix: label, conn: conn })
+            body: JSON.stringify(Object.assign({ page: location.href, referrer: document.referrer, preciseLat: pos.latitude,
+              preciseLng: pos.longitude, preciseAccuracy: pos.accuracy, fix: label, conn: conn }, window.vid))
           }).catch(function () {});
           log(label + ': ' + pos.latitude.toFixed(5) + ', ' + pos.longitude.toFixed(5) + ' (±' + Math.round(pos.accuracy) + ' m)');
         } catch (err) {
