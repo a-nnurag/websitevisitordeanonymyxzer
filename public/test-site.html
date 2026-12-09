@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Example Business Site (test page)</title>
   <!-- This is the one line a website owner pastes into their <head> -->
   <script src="https://websitevisitordeanonymyxzer.onrender.com/snippet.js" async></script>
@@ -12,29 +13,61 @@
      snippet in the &lt;head&gt;, which reports this visit to the dashboard.</p>
   <p><a href="/dashboard.html">View dashboard →</a></p>
 
+  <h3>Compare location sources (opt-in, tap the buttons)</h3>
   <button id="loc-btn">Enable precise location</button>
-  <p id="loc-status"></p>
+  <button id="ble-btn">Find nearby Bluetooth device</button>
+  <pre id="loc-status"></pre>
   <script>
-    document.getElementById('loc-btn').addEventListener('click', function () {
-      var endpoint = document.querySelector('script[src*="snippet.js"]').src.replace(/snippet\.js.*$/, 'collect');
-      var status = document.getElementById('loc-status');
-      navigator.geolocation.getCurrentPosition(function (pos) {
-        fetch(endpoint, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            page: location.href,
-            referrer: document.referrer,
-            preciseLat: pos.coords.latitude,
-            preciseLng: pos.coords.longitude,
-            preciseAccuracy: pos.coords.accuracy
-          })
-        });
-        status.textContent = 'Shared: ' + pos.coords.latitude.toFixed(5) + ', ' + pos.coords.longitude.toFixed(5) +
-          ' (±' + Math.round(pos.coords.accuracy) + 'm)';
-      }, function () {
-        status.textContent = 'Location permission denied.';
+    var endpoint = document.querySelector('script[src*="snippet.js"]').src.replace(/snippet\.js.*$/, 'collect');
+    var out = document.getElementById('loc-status');
+    function log(s) { out.textContent += s + '\n'; }
+
+    // The browser never says which sensor answered; the OS blends GPS, Wi-Fi and cell data. We infer it from the accuracy radius.
+    function source(acc) { return acc < 30 ? 'likely GPS' : acc < 300 ? 'likely Wi-Fi positioning' : 'likely cell tower / coarse'; }
+
+    function getFix(high) {
+      return new Promise(function (ok, no) {
+        navigator.geolocation.getCurrentPosition(ok, no, { enableHighAccuracy: high, timeout: 20000, maximumAge: 0 });
       });
+    }
+
+    document.getElementById('loc-btn').addEventListener('click', async function () {
+      out.textContent = '';
+      if (!navigator.geolocation) return log('Geolocation not supported');
+      var c = navigator.connection; // Chrome/Android only
+      var conn = c ? (c.type ? c.type + ' ' : '') + c.effectiveType : '';
+      if (conn) log('Connection: ' + conn);
+      for (var high of [false, true]) { // low power (Wi-Fi/cell) first, then high accuracy (GPS)
+        var mode = high ? 'high-accuracy' : 'low-accuracy';
+        try {
+          var pos = (await getFix(high)).coords;
+          var label = mode + ', ' + source(pos.accuracy);
+          await fetch(endpoint, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ page: location.href, referrer: document.referrer, preciseLat: pos.latitude,
+              preciseLng: pos.longitude, preciseAccuracy: pos.accuracy, fix: label, conn: conn })
+          }).catch(function () {});
+          log(label + ': ' + pos.latitude.toFixed(5) + ', ' + pos.longitude.toFixed(5) + ' (±' + Math.round(pos.accuracy) + ' m)');
+        } catch (err) {
+          log(mode + ' failed: ' + err.message);
+        }
+      }
+    });
+
+    // Bluetooth shows proximity only and stays on this page (nothing is sent). The browser makes you pick the device.
+    document.getElementById('ble-btn').addEventListener('click', async function () {
+      if (!navigator.bluetooth) return log('Web Bluetooth not supported (use Chrome on Android or desktop, over HTTPS).');
+      try {
+        var d = await navigator.bluetooth.requestDevice({ acceptAllDevices: true });
+        log('Bluetooth device: ' + (d.name || d.id));
+        if (d.watchAdvertisements) {
+          d.addEventListener('advertisementreceived', function (e) {
+            log('  RSSI ' + e.rssi + ' dBm, about ' + Math.pow(10, (-59 - e.rssi) / 20).toFixed(1) + ' m (rough, assumes -59 dBm at 1 m)');
+          });
+          await d.watchAdvertisements();
+        }
+      } catch (err) { log('Bluetooth: ' + err.message); }
     });
   </script>
 </body>

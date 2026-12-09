@@ -31,6 +31,10 @@ test('collect stores a sanitized visit and uses the proxy-added IP', async () =>
   assert.strictEqual(v.org, 'AS1 TestISP');
   assert.strictEqual(v.preciseLat, ''); // non-numbers are dropped
   assert.strictEqual(v.preciseLng, 1.5);
+  await post({ page: 'p', fix: 'high-accuracy, likely GPS', conn: 4 }, { 'X-Forwarded-For': '198.51.100.9' });
+  const w = (await (await fetch(base + '/api/visits', { headers: auth('s3cret') })).json())[0];
+  assert.strictEqual(w.fix, 'high-accuracy, likely GPS');
+  assert.strictEqual(w.conn, ''); // non-strings are dropped
 });
 
 test('client IP skips private proxy hops (Render sends a 10.x address last)', async () => {

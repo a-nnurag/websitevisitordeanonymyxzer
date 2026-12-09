@@ -78,11 +78,12 @@ app.post('/collect', async (req, res) => {
   res.setHeader('Access-Control-Allow-Origin', '*');
   const ip = clientIp(req);
   if (limited(ip)) return res.sendStatus(429);
-  const { page, referrer, preciseLat, preciseLng, preciseAccuracy } = req.body || {};
+  const { page, referrer, preciseLat, preciseLng, preciseAccuracy, fix, conn } = req.body || {};
   const geo = await lookupIp(ip);
   visits.unshift({
     time: new Date().toISOString(), ip, page: str(page), referrer: str(referrer), ...geo,
-    preciseLat: num(preciseLat), preciseLng: num(preciseLng), preciseAccuracy: num(preciseAccuracy)
+    preciseLat: num(preciseLat), preciseLng: num(preciseLng), preciseAccuracy: num(preciseAccuracy),
+    fix: str(fix, 100), conn: str(conn, 100)
   });
   visits.length = Math.min(visits.length, MAX_VISITS);
   res.sendStatus(204);
