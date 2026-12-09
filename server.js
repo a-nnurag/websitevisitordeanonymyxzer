@@ -1,5 +1,6 @@
 const express = require('express');
 const crypto = require('crypto');
+const net = require('net');
 const path = require('path');
 
 const app = express();
@@ -8,8 +9,20 @@ const IPINFO_TOKEN = process.env.IPINFO_TOKEN || '';
 const DASHBOARD_PASSWORD = process.env.DASHBOARD_PASSWORD || '';
 const MAX_VISITS = 1000;
 
-app.set('trust proxy', 1); // Render adds one proxy hop; req.ip is then the real visitor, not a spoofable header entry
 app.use(express.json({ limit: '10kb' }));
+
+const isPrivate = ip => /^(127\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|::1$|f[cd])/i.test(ip);
+
+// Render puts several hops in front (its edge plus internal 10.x proxies), so a fixed "trust N hops" lands on a private
+// address. Prefer the edge's client-IP headers, then the rightmost public X-Forwarded-For entry (client-added entries are
+// on the left). shortcut: trusts those headers; fine on Render where the edge sets them, not for a server exposed directly.
+function clientIp(req) {
+  const h = req.headers;
+  const cands = [h['cf-connecting-ip'], h['true-client-ip'], ...String(h['x-forwarded-for'] || '').split(',').reverse(), req.socket.remoteAddress]
+    .map(s => String(s || '').trim().replace('::ffff:', ''))
+    .filter(Boolean);
+  return cands.find(ip => net.isIP(ip) && !isPrivate(ip)) || cands.find(ip => net.isIP(ip)) || '';
+}
 
 // Visitor data is personal: the dashboard and API need DASHBOARD_PASSWORD (any username). No password set = closed.
 const sha = s => crypto.createHash('sha256').update(String(s)).digest();
@@ -36,9 +49,10 @@ const str = (v, max = 500) => (typeof v === 'string' ? v.slice(0, max) : '');
 const num = v => (typeof v === 'number' && Number.isFinite(v) ? v : '');
 
 async function lookupIp(ip) {
-  const isPrivate = /^(127\.|10\.|192\.168\.|::1|172\.(1[6-9]|2\d|3[0-1])\.)/.test(ip);
-  // shortcut: loopback/LAN IPs have no public org, so local runs substitute a known public IP (Google DNS) to show data end-to-end
-  const lookupTarget = isPrivate ? '8.8.8.8' : ip;
+  // Local runs only: loopback/LAN IPs have no public org, so substitute a known public IP (Google DNS) to show data end-to-end.
+  // Never on Render (it sets RENDER), where a private IP means a header problem and must not be reported as California.
+  if (isPrivate(ip) && process.env.RENDER) return { org: 'private address (no lookup)', city: '', region: '', country: '', loc: '', timezone: '', postal: '' };
+  const lookupTarget = isPrivate(ip) ? '8.8.8.8' : ip;
   const url = `https://ipinfo.io/${lookupTarget}/json${IPINFO_TOKEN ? `?token=${IPINFO_TOKEN}` : ''}`;
 
   try {
@@ -62,7 +76,7 @@ async function lookupIp(ip) {
 // CORS * is intentional: the snippet runs on other people's websites and posts here.
 app.post('/collect', async (req, res) => {
   res.setHeader('Access-Control-Allow-Origin', '*');
-  const ip = (req.ip || '').replace('::ffff:', '');
+  const ip = clientIp(req);
   if (limited(ip)) return res.sendStatus(429);
   const { page, referrer, preciseLat, preciseLng, preciseAccuracy } = req.body || {};
   const geo = await lookupIp(ip);

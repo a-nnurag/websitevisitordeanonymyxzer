@@ -33,6 +33,16 @@ test('collect stores a sanitized visit and uses the proxy-added IP', async () =>
   assert.strictEqual(v.preciseLng, 1.5);
 });
 
+test('client IP skips private proxy hops (Render sends a 10.x address last)', async () => {
+  const ipOf = async headers => {
+    await post({ page: 'p' }, headers);
+    return (await (await fetch(base + '/api/visits', { headers: auth('s3cret') })).json())[0].ip;
+  };
+  assert.strictEqual(await ipOf({ 'X-Forwarded-For': '198.51.100.7, 10.29.200.54' }), '198.51.100.7');
+  assert.strictEqual(await ipOf({ 'X-Forwarded-For': '203.0.113.200, 198.51.100.8, 10.1.2.3' }), '198.51.100.8'); // client-added left entry ignored
+  assert.strictEqual(await ipOf({ 'True-Client-IP': '198.51.100.77', 'X-Forwarded-For': '172.71.1.1, 10.0.0.9' }), '198.51.100.77');
+});
+
 test('collect is rate limited', async () => {
   let last;
   for (let i = 0; i < 35; i++) last = (await post({ page: 'p' }, { 'X-Forwarded-For': '203.0.113.50' })).status;
