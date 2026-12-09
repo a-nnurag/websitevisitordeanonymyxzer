@@ -24,20 +24,21 @@
       const res = await fetch('/api/visits');
       const visits = await res.json();
       const tbody = document.querySelector('#visits tbody');
+      const e = s => String(s ?? '').replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';'); // visitor-controlled text must not run as HTML
       tbody.innerHTML = visits.map(v => `
         <tr>
-          <td>${new Date(v.time).toLocaleTimeString()}</td>
-          <td>${v.org}</td>
-          <td>${v.city}</td>
-          <td>${v.region}</td>
-          <td>${v.country}</td>
-          <td>${v.postal}</td>
-          <td>${v.loc}</td>
-          <td>${v.timezone}</td>
-          <td>${v.preciseLat ? v.preciseLat + ',' + v.preciseLng + ' (±' + Math.round(v.preciseAccuracy) + 'm)' : ''}</td>
-          <td>${v.page}</td>
-          <td>${v.referrer || '(direct)'}</td>
-          <td>${v.ip}</td>
+          <td>${e(new Date(v.time).toLocaleTimeString())}</td>
+          <td>${e(v.org)}</td>
+          <td>${e(v.city)}</td>
+          <td>${e(v.region)}</td>
+          <td>${e(v.country)}</td>
+          <td>${e(v.postal)}</td>
+          <td>${e(v.loc)}</td>
+          <td>${e(v.timezone)}</td>
+          <td>${v.preciseLat !== '' ? e(v.preciseLat + ',' + v.preciseLng + ' (±' + Math.round(v.preciseAccuracy) + 'm)') : ''}</td>
+          <td>${e(v.page)}</td>
+          <td>${e(v.referrer || '(direct)')}</td>
+          <td>${e(v.ip)}</td>
         </tr>`).join('');
     }
     load();
