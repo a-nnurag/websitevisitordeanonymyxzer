@@ -3,7 +3,22 @@
   var endpoint = thisScript ? thisScript.src.replace(/snippet\.js.*$/, 'collect') : '/collect';
   var KEY = 'vid-consent';
 
+  // Snitcher Radar (commercial company-level identification) for comparison with our own tracker.
+  // Loaded only after the visitor allows tracking, and told so via giveCookieConsent (queued until the library loads).
+  function loadSnitcher() {
+    if (window.Snitcher) return;
+    var cfg = { apiEndpoint: 'https://radar.snitcher.com', cdn: 'https://cdn.snitcher.com', namespace: 'Snitcher', profileId: 'ssNkHw9APk' };
+    window.Snitcher = [['giveCookieConsent']];
+    var s = document.createElement('script');
+    s.async = true;
+    s.id = '__radar__';
+    s.setAttribute('data-settings', JSON.stringify(cfg));
+    s.src = cfg.cdn + '/releases/latest/radar.min.js';
+    document.head.appendChild(s);
+  }
+
   function send() {
+    loadSnitcher();
     fetch(endpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
