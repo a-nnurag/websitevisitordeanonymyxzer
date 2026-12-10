@@ -166,18 +166,21 @@ app.post('/collect', async (req, res) => {
   const ip = clientIp(req);
   if (limited(ip)) return res.sendStatus(429);
   const { page, referrer, preciseLat, preciseLng, preciseAccuracy, fix, conn } = req.body || {};
-  const [geo, rdns, idb, second] = await Promise.all([lookupIp(ip), reverseDns(ip), internetDb(ip), secondOpinion(isPrivate(ip) ? '8.8.8.8' : ip)]);
+  const pLat = num(preciseLat), pLng = num(preciseLng);
+  const [geo, rdns, idb, second, preciseName] = await Promise.all([
+    lookupIp(ip), reverseDns(ip), internetDb(ip), secondOpinion(isPrivate(ip) ? '8.8.8.8' : ip),
+    pLat !== '' ? reverseGeocode(pLat, pLng) : ''
+  ]);
   const net = await identify(geo.org, ip);
   const conf = locConfidence(geo, second);
-  const pLat = num(preciseLat), pLng = num(preciseLng);
-  const preciseName = pLat !== '' ? await reverseGeocode(pLat, pLng) : '';
+  const ipName = geo.loc ? await reverseGeocode(...geo.loc.split(',').map(Number)) : '';
   const deviceId = str(req.body?.deviceId, 40), fingerprint = str(req.body?.fingerprint, 64), sessionId = str(req.body?.sessionId, 40);
   // Return visitor: the stored ID first; the fingerprint catches cleared storage (identical hardware can collide).
   const byId = visits.filter(v => deviceId && v.deviceId === deviceId);
   const earlier = byId.length ? byId : visits.filter(v => fingerprint && v.fingerprint === fingerprint);
   const sessions = new Set(earlier.map(v => v.sessionId).concat(sessionId)).size;
   visits.unshift({
-    time: new Date().toISOString(), ip, page: str(page), referrer: str(referrer), ...geo, ...net, rdns, ...conf,
+    time: new Date().toISOString(), ip, page: str(page), referrer: str(referrer), ...geo, ...net, rdns, ...conf, ipLocationName: ipName,
     shodanHostnames: idb?.hostnames?.join(', ') || '', shodanPorts: idb?.ports?.join(', ') || '',
     deviceId, fingerprint, sessionId, sessions, bot: req.body?.bot === true,
     matchedBy: byId.length ? 'device ID' : earlier.length ? 'fingerprint' : '',
@@ -202,7 +205,8 @@ app.get('/api/whoami', async (req, res) => {
   const ip = clientIp(req);
   const [geo, rdns, idb, second] = await Promise.all([lookupIp(ip), reverseDns(ip), internetDb(ip), secondOpinion(isPrivate(ip) ? '8.8.8.8' : ip)]);
   const net = await identify(geo.org, ip);
-  res.json({ ip, ...geo, ...net, rdns, ...locConfidence(geo, second), secondOpinionCity: second?.city || '',
+  const ipLocationName = geo.loc ? await reverseGeocode(...geo.loc.split(',').map(Number)) : '';
+  res.json({ ip, ...geo, ...net, rdns, ...locConfidence(geo, second), secondOpinionCity: second?.city || '', ipLocationName,
     shodanHostnames: idb?.hostnames || [], shodanPorts: idb?.ports || [] });
 });
 

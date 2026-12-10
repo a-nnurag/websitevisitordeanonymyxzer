@@ -119,6 +119,22 @@ test('reverse-geocodes the precise GPS fix to a place name, only when one was se
   assert.strictEqual(v.preciseName, '');
 });
 
+test('reverse-geocodes the IP-based location too, shown in /api/whoami and every visit', async () => {
+  const stub = global.fetch;
+  global.fetch = (url, opts) => {
+    if (String(url).startsWith(base)) return realFetch(url, opts);
+    if (String(url).includes('nominatim.openstreetmap.org')) return Promise.resolve({ ok: true, json: async () => ({ display_name: 'Sector 135, Noida, India' }) });
+    if (String(url).includes('ipinfo')) return Promise.resolve({ ok: true, json: async () => ({ org: 'AS24560 Bharti Airtel', loc: '28.6850,77.3526' }) });
+    return Promise.resolve({ ok: true, json: async () => ({}), text: async () => '' });
+  };
+  await post({ page: 'p' }, { 'X-Forwarded-For': '198.51.100.80' });
+  const v = (await (await fetch(base + '/api/visits', { headers: auth('s3cret') })).json())[0];
+  const who = await (await fetch(base + '/api/whoami', { headers: { 'X-Forwarded-For': '198.51.100.80' } })).json();
+  global.fetch = stub;
+  assert.strictEqual(v.ipLocationName, 'Sector 135, Noida, India');
+  assert.strictEqual(who.ipLocationName, 'Sector 135, Noida, India');
+});
+
 test('a third party that never responds does not hang the request past the fetch timeout', async () => {
   const stub = global.fetch;
   global.fetch = (url, opts) => (String(url).startsWith(base) ? realFetch(url, opts) :
