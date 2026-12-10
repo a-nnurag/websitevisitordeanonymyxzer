@@ -96,6 +96,23 @@ async function lookupIp(ip) {
 const resolver = new dns.Resolver({ timeout: 2000, tries: 1 });
 const reverseDns = ip => (isPrivate(ip) ? Promise.resolve('') : resolver.reverse(ip).then(n => n[0] || '', () => ''));
 
+const km = (a, b, c, d) => { // haversine, straight-line distance between two lat/lng points
+  const r = Math.PI / 180, h = Math.sin((c - a) * r / 2) ** 2 + Math.cos(a * r) * Math.cos(c * r) * Math.sin((d - b) * r / 2) ** 2;
+  return 12742 * Math.asin(Math.sqrt(h));
+};
+
+// A second, independent free geolocation source (ip-api.com — HTTP only on its free tier, fine for a server-side call).
+// Agreement with ipinfo does NOT prove accuracy: both databases generally anchor an IP to its ISP's registered regional
+// hub (e.g. Delhi-NCR for North Indian Airtel/Jio ranges), not the subscriber's actual city — so they often agree *and*
+// both be wrong by the same amount. A real example lives in ACCURACY.md. This only flags when two independent guesses
+// at least diverge from each other; it can never confirm they're both right.
+async function secondOpinion(ip) {
+  try {
+    const d = await fetch(`http://ip-api.com/json/${ip}?fields=status,lat,lon,city`).then(r => r.json());
+    return d.status === 'success' ? { lat: d.lat, lon: d.lon, city: d.city } : null;
+  } catch { return null; }
+}
+
 // Shodan InternetDB (OSINT-RESEARCH.md): free, no key. Open ports/hostnames/CPEs/vulns from Shodan's own internet-wide
 // scanning — legitimate because it's Shodan scanning the public internet, not a breach/leak lookup. 404 = IP never scanned.
 async function internetDb(ip) {
@@ -117,21 +134,32 @@ async function identify(org, ip) {
   return { network: 'organisation', company: name };
 }
 
+// MIN_UNCERTAINTY_KM: ISP-hub bias (OSINT-RESEARCH.md / ACCURACY.md) regularly runs 100s of km even when sources agree,
+// so the uncertainty shown is never smaller than this, no matter how closely the two sources match each other.
+const MIN_UNCERTAINTY_KM = 50;
+function locConfidence(geo, second) {
+  if (!geo.loc || !second) return { locDisagreementKm: '', locUncertaintyKm: MIN_UNCERTAINTY_KM };
+  const [la, lo] = geo.loc.split(',').map(Number);
+  const d = Math.round(km(la, lo, second.lat, second.lon));
+  return { locDisagreementKm: d, locUncertaintyKm: Math.max(MIN_UNCERTAINTY_KM, d * 2) };
+}
+
 // CORS * is intentional: the snippet runs on other people's websites and posts here.
 app.post('/collect', async (req, res) => {
   res.setHeader('Access-Control-Allow-Origin', '*');
   const ip = clientIp(req);
   if (limited(ip)) return res.sendStatus(429);
   const { page, referrer, preciseLat, preciseLng, preciseAccuracy, fix, conn } = req.body || {};
-  const [geo, rdns, idb] = await Promise.all([lookupIp(ip), reverseDns(ip), internetDb(ip)]);
+  const [geo, rdns, idb, second] = await Promise.all([lookupIp(ip), reverseDns(ip), internetDb(ip), secondOpinion(isPrivate(ip) ? '8.8.8.8' : ip)]);
   const net = await identify(geo.org, ip);
+  const conf = locConfidence(geo, second);
   const deviceId = str(req.body?.deviceId, 40), fingerprint = str(req.body?.fingerprint, 64), sessionId = str(req.body?.sessionId, 40);
   // Return visitor: the stored ID first; the fingerprint catches cleared storage (identical hardware can collide).
   const byId = visits.filter(v => deviceId && v.deviceId === deviceId);
   const earlier = byId.length ? byId : visits.filter(v => fingerprint && v.fingerprint === fingerprint);
   const sessions = new Set(earlier.map(v => v.sessionId).concat(sessionId)).size;
   visits.unshift({
-    time: new Date().toISOString(), ip, page: str(page), referrer: str(referrer), ...geo, ...net, rdns,
+    time: new Date().toISOString(), ip, page: str(page), referrer: str(referrer), ...geo, ...net, rdns, ...conf,
     shodanHostnames: idb?.hostnames?.join(', ') || '', shodanPorts: idb?.ports?.join(', ') || '',
     deviceId, fingerprint, sessionId, sessions, bot: req.body?.bot === true,
     matchedBy: byId.length ? 'device ID' : earlier.length ? 'fingerprint' : '',
@@ -154,9 +182,10 @@ app.get('/api/visits', (req, res) => res.json(visits));
 // Public on purpose: it only ever reveals the caller's own ceiling (see OSINT-RESEARCH.md §4), never anyone else's.
 app.get('/api/whoami', async (req, res) => {
   const ip = clientIp(req);
-  const [geo, rdns, idb] = await Promise.all([lookupIp(ip), reverseDns(ip), internetDb(ip)]);
+  const [geo, rdns, idb, second] = await Promise.all([lookupIp(ip), reverseDns(ip), internetDb(ip), secondOpinion(isPrivate(ip) ? '8.8.8.8' : ip)]);
   const net = await identify(geo.org, ip);
-  res.json({ ip, ...geo, ...net, rdns, shodanHostnames: idb?.hostnames || [], shodanPorts: idb?.ports || [] });
+  res.json({ ip, ...geo, ...net, rdns, ...locConfidence(geo, second), secondOpinionCity: second?.city || '',
+    shodanHostnames: idb?.hostnames || [], shodanPorts: idb?.ports || [] });
 });
 
 if (require.main === module) app.listen(PORT, () => console.log(`Server running at http://localhost:${PORT}`));

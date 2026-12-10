@@ -34,6 +34,7 @@ fetch('/api/whoami').then(r => r.json()).then(v => {
     <tr><th>Network type</th><td>${v.network}</td></tr>
     <tr><th>Company (if any)</th><td>${v.company || '(not identifiable)'}</td></tr>
     <tr><th>ASN owner</th><td>${v.org}</td></tr>
+    <tr><th>IP-based location</th><td>${v.city || '(unknown)'}, uncertainty ~±${v.locUncertaintyKm}km${v.secondOpinionCity ? ` (second source says ${v.secondOpinionCity}, ${v.locDisagreementKm}km away — see ACCURACY.md: agreement wouldn't prove accuracy either)` : ''}</td></tr>
     <tr><th>Reverse DNS</th><td>${v.rdns || '(none)'}</td></tr>
     <tr><th>Shodan hostnames (InternetDB, free)</th><td>${v.shodanHostnames.join(', ') || '(none scanned)'}</td></tr>
     <tr><th>Shodan open ports</th><td>${v.shodanPorts.join(', ') || '(none scanned)'}</td></tr>

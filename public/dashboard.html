@@ -19,7 +19,7 @@
   <div id="map"></div>
   <table id="visits">
     <thead>
-      <tr><th>Time</th><th>Company</th><th>Network type</th><th>Visitor</th><th>Sessions</th><th>Recognised by</th><th>Fingerprint</th><th>Bot</th><th>Reverse DNS</th><th>ASN owner</th><th>Shodan hostnames</th><th>Shodan open ports</th><th>City</th><th>Region</th><th>Country</th><th>Postal</th><th>IP-based Lat,Lng</th><th>Timezone</th><th>Precise Lat,Lng (opt-in)</th><th>Fix source (inferred)</th><th>Connection</th><th>Page</th><th>Referrer</th><th>IP</th></tr>
+      <tr><th>Time</th><th>Company</th><th>Network type</th><th>Visitor</th><th>Sessions</th><th>Recognised by</th><th>Fingerprint</th><th>Bot</th><th>Reverse DNS</th><th>ASN owner</th><th>Shodan hostnames</th><th>Shodan open ports</th><th>City</th><th>Region</th><th>Country</th><th>Postal</th><th>IP-based Lat,Lng</th><th>Location uncertainty</th><th>Timezone</th><th>Precise Lat,Lng (opt-in)</th><th>Fix source (inferred)</th><th>Connection</th><th>Page</th><th>Referrer</th><th>IP</th></tr>
     </thead>
     <tbody></tbody>
   </table>
@@ -36,10 +36,13 @@
       const pts = [];
       const esc = s => String(s ?? '').replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';'); // popup content can come from the visitor
       for (const v of visits) {
-        if (v.loc) { // "lat,lng" from ipinfo — city-level, not exact
+        if (v.loc) { // "lat,lng" from ipinfo — an ISP-hub guess, not the device. See ACCURACY.md.
           const [la, lo] = v.loc.split(',').map(Number);
-          L.circleMarker([la, lo], { color: 'orange', radius: 6 }).addTo(markers)
-            .bindPopup(`IP-based: ${esc(v.city || v.org)}<br>${esc(v.ip)}`);
+          const radiusKm = v.locUncertaintyKm || 50;
+          L.circle([la, lo], { color: 'orange', radius: radiusKm * 1000, weight: 1, fillOpacity: 0.08 }).addTo(markers)
+            .bindPopup(`IP-based guess: ${esc(v.city || v.org)}<br>${esc(v.ip)}<br>` +
+              `Uncertainty radius: ~${radiusKm} km (not the device's real location — a second source` +
+              (v.locDisagreementKm !== '' ? ` was ${esc(v.locDisagreementKm)} km away` : ' was unavailable') + `)`);
           pts.push([la, lo]);
         }
         if (v.preciseLat !== '') { // opt-in browser GPS/Wi-Fi fix
@@ -71,6 +74,7 @@
           <td>${e(v.country)}</td>
           <td>${e(v.postal)}</td>
           <td>${e(v.loc)}</td>
+          <td>±${e(v.locUncertaintyKm)}km${v.locDisagreementKm !== '' ? ` (2nd source ${e(v.locDisagreementKm)}km away)` : ''}</td>
           <td>${e(v.timezone)}</td>
           <td>${v.preciseLat !== '' ? e(v.preciseLat + ',' + v.preciseLng + ' (±' + Math.round(v.preciseAccuracy) + 'm)') : ''}</td>
           <td>${e(v.fix)}</td>

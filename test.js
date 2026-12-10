@@ -104,6 +104,26 @@ test('snippet sends IDs only after consent', async () => {
   }
 });
 
+test('a second geolocation source flags disagreement, and uncertainty never drops below the floor', async () => {
+  const stub = global.fetch;
+  global.fetch = (url, opts) => {
+    if (String(url).startsWith(base)) return realFetch(url, opts);
+    if (String(url).includes('ip-api.com')) return Promise.resolve({ ok: true, json: async () => ({ status: 'success', lat: 28.5759, lon: 77.3345, city: 'Noida' }) });
+    if (String(url).includes('ipinfo')) return Promise.resolve({ ok: true, json: async () => ({ org: 'AS24560 Bharti Airtel', city: 'Ghaziabad', loc: '28.6850,77.3526' }) });
+    return Promise.resolve({ ok: true, json: async () => ({}), text: async () => '' });
+  };
+  await post({ page: 'p' }, { 'X-Forwarded-For': '122.161.52.245' });
+  let v = (await (await fetch(base + '/api/visits', { headers: auth('s3cret') })).json())[0];
+  global.fetch = stub;
+  assert.ok(v.locDisagreementKm > 10 && v.locDisagreementKm < 15); // ~12.3km, matches the real-world example in ACCURACY.md
+  assert.ok(v.locUncertaintyKm >= 50); // floor holds even though the two sources are close to each other
+
+  global.fetch = (url, opts) => (String(url).startsWith(base) ? realFetch(url, opts) : Promise.resolve({ ok: false }));
+  await post({ page: 'p' }, { 'X-Forwarded-For': '203.0.113.90' });
+  v = (await (await fetch(base + '/api/visits', { headers: auth('s3cret') })).json())[0];
+  assert.strictEqual(v.locUncertaintyKm, 50); // no second opinion available: still the floor, not a crash or 0
+});
+
 test('Shodan InternetDB enriches a visit, and a 404 (never scanned) is handled, not crashed', async () => {
   const stub = global.fetch;
   global.fetch = (url, opts) => {
