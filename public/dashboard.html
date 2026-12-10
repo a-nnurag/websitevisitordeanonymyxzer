@@ -3,15 +3,20 @@
 <head>
   <meta charset="UTF-8">
   <title>Visitor ID Dashboard</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <style>
     body { font-family: sans-serif; margin: 2rem; }
     table { border-collapse: collapse; width: 100%; }
     th, td { border: 1px solid #ccc; padding: 6px 10px; text-align: left; font-size: 14px; }
     th { background: #f0f0f0; }
+    #map { height: 360px; border-radius: 8px; margin-bottom: 1rem; }
   </style>
 </head>
 <body>
   <h1>Visitors</h1>
+  <!-- Orange = IP-based geolocation (city-level, from ipinfo). Green = opt-in precise browser GPS. -->
+  <div id="map"></div>
   <table id="visits">
     <thead>
       <tr><th>Time</th><th>Company</th><th>Network type</th><th>Visitor</th><th>Sessions</th><th>Recognised by</th><th>Fingerprint</th><th>Bot</th><th>Reverse DNS</th><th>ASN owner</th><th>Shodan hostnames</th><th>Shodan open ports</th><th>City</th><th>Region</th><th>Country</th><th>Postal</th><th>IP-based Lat,Lng</th><th>Timezone</th><th>Precise Lat,Lng (opt-in)</th><th>Fix source (inferred)</th><th>Connection</th><th>Page</th><th>Referrer</th><th>IP</th></tr>
@@ -20,9 +25,31 @@
   </table>
 
   <script>
+    const map = L.map('map').setView([20, 78], 4);
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '© OpenStreetMap' }).addTo(map);
+    const markers = L.layerGroup().addTo(map);
+
     async function load() {
       const res = await fetch('/api/visits');
       const visits = await res.json();
+      markers.clearLayers();
+      const pts = [];
+      const esc = s => String(s ?? '').replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';'); // popup content can come from the visitor
+      for (const v of visits) {
+        if (v.loc) { // "lat,lng" from ipinfo — city-level, not exact
+          const [la, lo] = v.loc.split(',').map(Number);
+          L.circleMarker([la, lo], { color: 'orange', radius: 6 }).addTo(markers)
+            .bindPopup(`IP-based: ${esc(v.city || v.org)}<br>${esc(v.ip)}`);
+          pts.push([la, lo]);
+        }
+        if (v.preciseLat !== '') { // opt-in browser GPS/Wi-Fi fix
+          L.circleMarker([v.preciseLat, v.preciseLng], { color: 'green', radius: 5 }).addTo(markers)
+            .bindPopup(`Precise (opt-in, ±${Math.round(v.preciseAccuracy)}m)<br>${esc(v.fix)}`);
+          pts.push([v.preciseLat, v.preciseLng]);
+        }
+      }
+      if (pts.length) map.fitBounds(pts, { maxZoom: 10, padding: [20, 20] });
+
       const tbody = document.querySelector('#visits tbody');
       const e = s => String(s ?? '').replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';'); // visitor-controlled text must not run as HTML
       tbody.innerHTML = visits.map(v => `
