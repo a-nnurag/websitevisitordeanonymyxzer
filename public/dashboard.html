@@ -17,6 +17,7 @@
   <h1>Visitors</h1>
   <!-- Orange = IP-based geolocation (city-level, from ipinfo). Green = opt-in precise browser GPS. -->
   <div id="map"></div>
+  <p><button onclick="recenterMap()">Recenter map</button></p>
   <table id="visits">
     <thead>
       <tr><th>Time</th><th>Company</th><th>Network type</th><th>Visitor</th><th>Sessions</th><th>Recognised by</th><th>Fingerprint</th><th>Bot</th><th>Reverse DNS</th><th>ASN owner</th><th>Shodan hostnames</th><th>Shodan open ports</th><th>City</th><th>Region</th><th>Country</th><th>Postal</th><th>IP-based Lat,Lng</th><th>Location uncertainty</th><th>Timezone</th><th>Precise Lat,Lng (opt-in)</th><th>Fix source (inferred)</th><th>Connection</th><th>Page</th><th>Referrer</th><th>IP</th></tr>
@@ -28,6 +29,7 @@
     const map = L.map('map').setView([20, 78], 4);
     L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '© OpenStreetMap' }).addTo(map);
     const markers = L.layerGroup().addTo(map);
+    let fitted = false; // fit the view once; otherwise every 3s refresh re-fits to the current points and the zoom jumps
 
     async function load() {
       const res = await fetch('/api/visits');
@@ -51,7 +53,8 @@
           pts.push([v.preciseLat, v.preciseLng]);
         }
       }
-      if (pts.length) map.fitBounds(pts, { maxZoom: 10, padding: [20, 20] });
+      if (pts.length && !fitted) { map.fitBounds(pts, { maxZoom: 10, padding: [20, 20] }); fitted = true; }
+      window.recenterMap = () => { if (pts.length) map.fitBounds(pts, { maxZoom: 10, padding: [20, 20] }); };
 
       const tbody = document.querySelector('#visits tbody');
       const e = s => String(s ?? '').replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';'); // visitor-controlled text must not run as HTML
