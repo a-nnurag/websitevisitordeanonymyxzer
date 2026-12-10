@@ -21,3 +21,6 @@ A page can flag likely fingerprinting *on itself* by watching for the same call 
 - IP addresses, device IDs, and fingerprints are personal data under GDPR (Art. 4(1)) and India's DPDP Act, not just "cookies."
 - Consent must be specific and freely given — a banner with no real Decline, or one that keeps tracking after Decline, doesn't satisfy this. (Our banner's Decline path is tested in `test.js`.)
 - Logging visitor data without disclosing *what* is collected (as the old Snitcher-only setup did) is the dark pattern to call out explicitly in a report.
+
+## The one line nothing in this project crosses
+Everything above is a *technical* defense against a *technical* capability. There's a separate, non-technical floor underneath all of it: no tool here, or Snitcher's, can map a home/mobile IP to a named person without a subpoena to the ISP. That's not a gap waiting for better OSINT — it's a legal boundary, explained in full in `OSINT-RESEARCH.md` §4b. Keep that distinction explicit in your report: it's the difference between "this project demonstrates clever, legal data assembly" and "this project would expose people," and it's why company-level identification is where legitimate tools stop.

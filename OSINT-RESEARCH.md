@@ -31,9 +31,25 @@ Researched via web search and spot-tested with curl from this machine. "Verified
 - **CanvasBlocker, Canvas Defender, Chameleon** (browser extensions) and Firefox's built-in `privacy.resistFingerprinting` — the real defenses behind the claims already in `COUNTERMEASURES.md`.
 - Academic survey: *Browser Fingerprinting Using WebAssembly* (arXiv 2506.00719) — citable source for the canvas/WebAssembly fingerprinting technique.
 
-## 4. What I did not find
-- No free, no-key **reverse WHOIS** (company name → all their IP ranges). Every option needs a paid account (WhoisXML API, etc.).
-- No free source maps a **residential/mobile IP to a person or household** — this gap is structural (ISPs don't publish subscriber records), not a tooling limitation. Don't imply otherwise in your writeup.
+## 4. What I did not find — and why it doesn't exist, not just "I didn't search hard enough"
+
+This is the strongest point for your report: the two biggest de-anonymization steps are missing not because no one built the tool, but because the information the tool would need is kept out of public reach on purpose.
+
+### 4a. Reverse WHOIS (company name → every IP range they own)
+What this project already does is **forward**: given an IP, find the owning org (`ipinfo`, HackerTarget ASN, Hurricane Electric). Reverse WHOIS asks the opposite question: given "Acme Corp," list every IP block registered to them.
+
+- **Why it's not free:** the raw data (RIR registration records at ARIN/RIPE/APNIC) is public and queryable one IP at a time. But indexing *all* records so you can search by owner name takes continuously crawling and re-indexing millions of records — real infrastructure cost. Companies that built that index (WhoisXML API, DomainTools, SecurityTrails) sell access to recoup it; none publish a free equivalent.
+- **Why it matters less for your threat model anyway:** it would help *attribute infrastructure to a known company*, not identify an unknown visitor. It's a recon tool for "map Acme's network," not "who just visited my site."
+
+### 4b. Residential/mobile IP → the person or household behind it
+This is the one people assume exists because ISPs obviously *know* it internally. It isn't public, and that's by design:
+
+- **Who actually holds this mapping:** the ISP (Jio, Airtel, Comcast...) alone, in their own subscriber database. It is never published, sold in bulk, or exposed through an API — not even a paid one, to the general public.
+- **The only legitimate way to get it:** law enforcement or a civil litigant serves the ISP with a subpoena or court order; the ISP discloses the subscriber tied to that IP *at that timestamp* (CGNAT means many people can share one IP at once, so the timestamp matters). This is a legal process with judicial oversight, not a lookup.
+- **Why this is the actual privacy boundary, not a technical one:** every defense in `COUNTERMEASURES.md` (VPN, fingerprint randomization, clearing storage) is you protecting yourself against a technical capability someone else has. This gap is different — no browser setting is needed here, because the capability itself doesn't exist outside a legal process. It's privacy protection built into *how the internet is regulated and operated*, not into your browser.
+- **What this means for every "deanonymizer" product, including Snitcher:** this is exactly why they stop at "company" and never claim "person." A vendor identifying an individual behind a residential IP without legal process would be acquiring data no legitimate source sells — a strong signal of a data breach, scraped/leaked records, or an illegal data broker, not a feature.
+
+**For your report:** this is the line to draw between "clever OSINT" and "something is wrong." Everything in sections 1–3 is public or semi-public data, assembled cleverly. The moment any tool claims to map a home IP to a named individual with no subpoena involved, that's not a smarter algorithm — it's using data that shouldn't be available at all, and the right response is to ask *where did this come from*, not *how did they build it*.
 
 ## Recommendation for this project
 Wire in the two **verified, free, no-key** sources:
