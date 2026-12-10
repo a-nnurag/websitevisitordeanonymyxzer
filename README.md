@@ -1,6 +1,8 @@
 # websitevisitordeanonymyxzer
 
-A college demo of what a website can learn from a visitor's IP address (organisation, approximate location) and, with explicit permission, their precise browser location.
+A college research project on visitor de-anonymization and its defenses. It reproduces, and explains, the techniques used by real commercial trackers (modeled on Snitcher Radar — see `ANALYSIS.md`), then documents and demonstrates how to detect and defeat each one — see `COUNTERMEASURES.md` and `public/privacy-check.html`.
+
+It shows what a website can learn from a visitor's IP address (organisation, approximate location) and, with explicit permission, their precise browser location.
 
 - `public/snippet.js`: the one-line script a site pastes in its `<head>`. It shows a consent banner and sends the visit only after the visitor clicks **Allow**.
 - `public/test-site.html`: a fake customer site that loads the snippet and has an opt-in precise-location button.
