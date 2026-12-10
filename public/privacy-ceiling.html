@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The de-anonymization ceiling — test it on your own network</title>
+<style>body{font:15px system-ui;max-width:680px;margin:2rem auto;padding:0 1rem}
+table{border-collapse:collapse;width:100%;margin:1rem 0}td,th{border:1px solid #ccc;padding:6px 10px;text-align:left}
+th{background:#f0f0f0}code{background:#f4f4f4;padding:2px 5px;border-radius:3px}
+.err{color:#b00;font-family:monospace;background:#fff4f4;padding:8px;border-radius:6px;white-space:pre-wrap}</style>
+</head>
+<body>
+<h1>Reload this on every network you have — office Wi-Fi, mobile data, home, a VPN</h1>
+<p>Row 1 is what this project (and Snitcher) can actually find out about <em>you</em> from this connection, live.
+Row 2 is a real, live attempt at the two things that don't exist for free — not a simulation. See <code>OSINT-RESEARCH.md</code> §4 for the full explanation.</p>
+
+<h3>1. The real ceiling for this network</h3>
+<table id="who"><tbody><tr><td>loading…</td></tr></tbody></table>
+
+<h3>2. Live proof the next step doesn't exist for free</h3>
+<p><button id="go">Try a reverse-WHOIS lookup with no API key</button></p>
+<pre id="whois" class="err"></pre>
+<p id="explain" style="display:none">
+That error is real — I just queried WhoisXML's own documented endpoint from your browser, no key attached, and that's
+its genuine response. A <b>paid</b> key would let you search "which IP ranges does this company own" — still company-level,
+never a person. There is no equivalent at all, free or paid, for "which <em>person</em> used this residential/mobile IP" —
+that requires a subpoena to the ISP, not a smarter query.
+</p>
+
+<script>
+fetch('/api/whoami').then(r => r.json()).then(v => {
+  document.querySelector('#who tbody').innerHTML = `
+    <tr><th>IP</th><td>${v.ip}</td></tr>
+    <tr><th>Network type</th><td>${v.network}</td></tr>
+    <tr><th>Company (if any)</th><td>${v.company || '(not identifiable)'}</td></tr>
+    <tr><th>ASN owner</th><td>${v.org}</td></tr>
+    <tr><th>Reverse DNS</th><td>${v.rdns || '(none)'}</td></tr>
+    <tr><th>Named person</th><td><b>never appears — see below</b></td></tr>`;
+});
+
+document.getElementById('go').onclick = async () => {
+  const out = document.getElementById('whois');
+  out.textContent = 'Querying reverse-whois.whoisxmlapi.com with no key…';
+  try {
+    const r = await fetch('https://reverse-whois.whoisxmlapi.com/api/v2?apiKey=&searchType=current&basicSearchTerms.include=AcmeCorp');
+    out.textContent = 'HTTP ' + r.status + '\n' + await r.text();
+  } catch (e) {
+    out.textContent = 'Browser blocked the cross-origin request (CORS) before it even reached their server: ' + e.message +
+      '\nThat is itself part of the wall — the API requires a server-side key, not a page anyone can call.';
+  }
+  document.getElementById('explain').style.display = 'block';
+};
+</script>
+</body>
+</html>

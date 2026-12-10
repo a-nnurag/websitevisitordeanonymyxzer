@@ -104,6 +104,14 @@ test('snippet sends IDs only after consent', async () => {
   }
 });
 
+test('whoami is public (no password) and never exceeds the company-level ceiling', async () => {
+  const r = await fetch(base + '/api/whoami', { headers: { 'X-Forwarded-For': '198.51.100.20' } });
+  assert.strictEqual(r.status, 200);
+  const v = await r.json();
+  assert.strictEqual(v.ip, '198.51.100.20');
+  assert.ok('company' in v && 'network' in v && !('name' in v) && !('person' in v));
+});
+
 test('collect is rate limited', async () => {
   let last;
   for (let i = 0; i < 35; i++) last = (await post({ page: 'p' }, { 'X-Forwarded-For': '203.0.113.50' })).status;

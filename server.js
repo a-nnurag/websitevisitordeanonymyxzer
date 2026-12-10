@@ -140,6 +140,14 @@ app.options('/collect', (req, res) => {
 
 app.get('/api/visits', (req, res) => res.json(visits));
 
+// Public on purpose: it only ever reveals the caller's own ceiling (see OSINT-RESEARCH.md §4), never anyone else's.
+app.get('/api/whoami', async (req, res) => {
+  const ip = clientIp(req);
+  const [geo, rdns] = await Promise.all([lookupIp(ip), reverseDns(ip)]);
+  const net = await identify(geo.org, ip);
+  res.json({ ip, ...geo, ...net, rdns });
+});
+
 if (require.main === module) app.listen(PORT, () => console.log(`Server running at http://localhost:${PORT}`));
 app._resetTorCacheForTests = () => { torExits = null; torFetchedAt = 0; }; // the 1-hour Tor-list cache otherwise outlives a test
 module.exports = app;
