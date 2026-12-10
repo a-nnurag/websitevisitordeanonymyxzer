@@ -49,12 +49,17 @@ const limited = ip => { const n = (hits.get(ip) || 0) + 1; hits.set(ip, n); retu
 const str = (v, max = 500) => (typeof v === 'string' ? v.slice(0, max) : '');
 const num = v => (typeof v === 'number' && Number.isFinite(v) ? v : '');
 
+// Every outbound OSINT lookup goes through this: a bare fetch() with no timeout can hang a whole /collect or /api/whoami
+// request if the third party stalls, which Render's own gateway eventually turns into a 502 for the visitor. 4s leaves
+// room for 3-4 lookups to run in parallel well inside a typical proxy timeout.
+const fetchTimed = (url, ms = 4000) => fetch(url, { signal: AbortSignal.timeout(ms) });
+
 // Tor Project's own exit-node list (OSINT-RESEARCH.md #2): free, official, no key. Refreshed hourly, reused across requests.
 let torExits = null, torFetchedAt = 0;
 async function isTorExit(ip) {
   if (Date.now() - torFetchedAt > 36e5) {
     torFetchedAt = Date.now();
-    torExits = await fetch('https://check.torproject.org/torbulkexitlist').then(r => r.ok ? r.text() : '').then(t => new Set(t.split('\n'))).catch(() => torExits || new Set());
+    torExits = await fetchTimed('https://check.torproject.org/torbulkexitlist').then(r => r.ok ? r.text() : '').then(t => new Set(t.split('\n'))).catch(() => torExits || new Set());
   }
   return torExits.has(ip);
 }
@@ -62,7 +67,7 @@ async function isTorExit(ip) {
 // HackerTarget's free ASN lookup (OSINT-RESEARCH.md #1): no key, used only when ipinfo fails or is rate-limited.
 async function asnFallback(ip) {
   try {
-    const line = await fetch(`https://api.hackertarget.com/aslookup/?q=${ip}`).then(r => r.text());
+    const line = await fetchTimed(`https://api.hackertarget.com/aslookup/?q=${ip}`).then(r => r.text());
     const org = line.match(/"[^"]*","[^"]*","[^"]*","([^"]*)"/); // "ip","asn","prefix","owner"
     return org ? { org: org[1], city: '', region: '', country: '', loc: '', timezone: '', postal: '' } : null;
   } catch { return null; }
@@ -76,7 +81,7 @@ async function lookupIp(ip) {
   const url = `https://ipinfo.io/${lookupTarget}/json${IPINFO_TOKEN ? `?token=${IPINFO_TOKEN}` : ''}`;
 
   try {
-    const res = await fetch(url);
+    const res = await fetchTimed(url);
     if (!res.ok) return (await asnFallback(lookupTarget)) || { org: 'lookup failed', city: '', region: '', country: '', loc: '', timezone: '', postal: '' };
     const data = await res.json();
     return {
@@ -108,7 +113,7 @@ const km = (a, b, c, d) => { // haversine, straight-line distance between two la
 // at least diverge from each other; it can never confirm they're both right.
 async function secondOpinion(ip) {
   try {
-    const d = await fetch(`http://ip-api.com/json/${ip}?fields=status,lat,lon,city`).then(r => r.json());
+    const d = await fetchTimed(`http://ip-api.com/json/${ip}?fields=status,lat,lon,city`).then(r => r.json());
     return d.status === 'success' ? { lat: d.lat, lon: d.lon, city: d.city } : null;
   } catch { return null; }
 }
@@ -118,7 +123,7 @@ async function secondOpinion(ip) {
 async function internetDb(ip) {
   if (isPrivate(ip)) return null;
   try {
-    const r = await fetch(`https://internetdb.shodan.io/${ip}`);
+    const r = await fetchTimed(`https://internetdb.shodan.io/${ip}`);
     return r.ok ? await r.json() : null;
   } catch { return null; }
 }

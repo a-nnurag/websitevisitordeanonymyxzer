@@ -104,6 +104,17 @@ test('snippet sends IDs only after consent', async () => {
   }
 });
 
+test('a third party that never responds does not hang the request past the fetch timeout', async () => {
+  const stub = global.fetch;
+  global.fetch = (url, opts) => (String(url).startsWith(base) ? realFetch(url, opts) :
+    new Promise((_, reject) => opts?.signal?.addEventListener('abort', () => reject(new Error('aborted')))));
+  const start = Date.now();
+  const r = await post({ page: 'p' }, { 'X-Forwarded-For': '198.51.100.60' });
+  global.fetch = stub;
+  assert.strictEqual(r.status, 204); // still responds, doesn't hang forever
+  assert.ok(Date.now() - start < 10000); // bounded by fetchTimed's timeout, not by the stalled "server"
+});
+
 test('a second geolocation source flags disagreement, and uncertainty never drops below the floor', async () => {
   const stub = global.fetch;
   global.fetch = (url, opts) => {
