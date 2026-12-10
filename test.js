@@ -10,7 +10,7 @@ before(async () => {
   const app = require('./server');
   server = app.listen(0);
   base = `http://127.0.0.1:${server.address().port}`;
-  global.fetch = (url, opts) => (String(url).startsWith(base) ? realFetch(url, opts) : Promise.resolve({ ok: true, json: async () => ({ org: 'AS1 TestISP', city: 'Lucknow' }) }));
+  global.fetch = (url, opts) => (String(url).startsWith(base) ? realFetch(url, opts) : Promise.resolve({ ok: true, json: async () => ({ org: 'AS1 TestISP', city: 'Lucknow' }), text: async () => '' }));
 });
 after(() => { server.close(); global.fetch = realFetch; });
 
@@ -51,7 +51,7 @@ test('client IP skips private proxy hops (Render sends a 10.x address last)', as
 test('recognises return visitors and only names real organisations', async () => {
   const visit = async (body, org = 'AS64500 Acme Corp') => {
     const stub = global.fetch;
-    global.fetch = (url, opts) => (String(url).startsWith(base) ? realFetch(url, opts) : Promise.resolve({ ok: true, json: async () => ({ org }) }));
+    global.fetch = (url, opts) => (String(url).startsWith(base) ? realFetch(url, opts) : Promise.resolve({ ok: true, json: async () => ({ org }), text: async () => '' }));
     await post(body, { 'X-Forwarded-For': '198.51.100.20' });
     global.fetch = stub;
     return (await (await fetch(base + '/api/visits', { headers: auth('s3cret') })).json())[0];
@@ -62,6 +62,23 @@ test('recognises return visitors and only names real organisations', async () =>
   assert.deepStrictEqual([v.company, v.network, v.matchedBy, v.sessions], ['', 'consumer ISP', 'device ID', 2]);
   v = await visit({ deviceId: 'd2', sessionId: 's3', fingerprint: 'f1' }, 'AS15169 Google LLC'); // storage cleared
   assert.deepStrictEqual([v.network, v.matchedBy, v.sessions], ['cloud / VPN', 'fingerprint', 3]);
+});
+
+test('flags a Tor exit node ahead of ASN guessing, and falls back to HackerTarget when ipinfo is down', async () => {
+  require('./server')._resetTorCacheForTests();
+  const stub = global.fetch;
+  global.fetch = (url, opts) => {
+    if (String(url).startsWith(base)) return realFetch(url, opts);
+    if (String(url).includes('torbulkexitlist')) return Promise.resolve({ ok: true, text: async () => '198.51.100.30\nother\n' });
+    if (String(url).includes('ipinfo')) return Promise.resolve({ ok: false, json: async () => ({}), text: async () => '' });
+    if (String(url).includes('hackertarget')) return Promise.resolve({ ok: true, text: async () => '"198.51.100.30","64500","198.51.100.0/24","FALLBACK-NET"' });
+    return Promise.resolve({ ok: true, json: async () => ({}), text: async () => '' });
+  };
+  await post({ page: 'p' }, { 'X-Forwarded-For': '198.51.100.30' });
+  const v = (await (await fetch(base + '/api/visits', { headers: auth('s3cret') })).json())[0];
+  global.fetch = stub;
+  assert.strictEqual(v.network, 'Tor exit node');
+  assert.strictEqual(v.org, 'FALLBACK-NET'); // ipinfo failed, HackerTarget supplied the org anyway
 });
 
 test('snippet sends IDs only after consent', async () => {

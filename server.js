@@ -49,6 +49,25 @@ const limited = ip => { const n = (hits.get(ip) || 0) + 1; hits.set(ip, n); retu
 const str = (v, max = 500) => (typeof v === 'string' ? v.slice(0, max) : '');
 const num = v => (typeof v === 'number' && Number.isFinite(v) ? v : '');
 
+// Tor Project's own exit-node list (OSINT-RESEARCH.md #2): free, official, no key. Refreshed hourly, reused across requests.
+let torExits = null, torFetchedAt = 0;
+async function isTorExit(ip) {
+  if (Date.now() - torFetchedAt > 36e5) {
+    torFetchedAt = Date.now();
+    torExits = await fetch('https://check.torproject.org/torbulkexitlist').then(r => r.ok ? r.text() : '').then(t => new Set(t.split('\n'))).catch(() => torExits || new Set());
+  }
+  return torExits.has(ip);
+}
+
+// HackerTarget's free ASN lookup (OSINT-RESEARCH.md #1): no key, used only when ipinfo fails or is rate-limited.
+async function asnFallback(ip) {
+  try {
+    const line = await fetch(`https://api.hackertarget.com/aslookup/?q=${ip}`).then(r => r.text());
+    const org = line.match(/"[^"]*","[^"]*","[^"]*","([^"]*)"/); // "ip","asn","prefix","owner"
+    return org ? { org: org[1], city: '', region: '', country: '', loc: '', timezone: '', postal: '' } : null;
+  } catch { return null; }
+}
+
 async function lookupIp(ip) {
   // Local runs only: loopback/LAN IPs have no public org, so substitute a known public IP (Google DNS) to show data end-to-end.
   // Never on Render (it sets RENDER), where a private IP means a header problem and must not be reported as California.
@@ -58,7 +77,7 @@ async function lookupIp(ip) {
 
   try {
     const res = await fetch(url);
-    if (!res.ok) return { org: 'lookup failed', city: '', region: '', country: '', loc: '', timezone: '', postal: '' };
+    if (!res.ok) return (await asnFallback(lookupTarget)) || { org: 'lookup failed', city: '', region: '', country: '', loc: '', timezone: '', postal: '' };
     const data = await res.json();
     return {
       org: data.org || 'unknown',
@@ -79,7 +98,8 @@ const reverseDns = ip => (isPrivate(ip) ? Promise.resolve('') : resolver.reverse
 
 // IP -> company. Only a network that is neither a consumer ISP nor cloud/VPN says anything about an employer.
 // shortcut: keyword match on the ASN owner, misfiles some names; commercial tools use a curated IP-to-company database
-function identify(org) {
+async function identify(org, ip) {
+  if (await isTorExit(ip)) return { network: 'Tor exit node', company: '' };
   const name = org.replace(/^AS\d+\s+/, '');
   if (!/^AS\d+\s/.test(org)) return { network: 'unknown', company: '' };
   if (/amazon|aws|google|microsoft|azure|digitalocean|ovh|hetzner|linode|akamai|cloudflare|oracle|hosting|data ?cent|vpn|m247/i.test(name)) return { network: 'cloud / VPN', company: '' };
@@ -94,13 +114,14 @@ app.post('/collect', async (req, res) => {
   if (limited(ip)) return res.sendStatus(429);
   const { page, referrer, preciseLat, preciseLng, preciseAccuracy, fix, conn } = req.body || {};
   const [geo, rdns] = await Promise.all([lookupIp(ip), reverseDns(ip)]);
+  const net = await identify(geo.org, ip);
   const deviceId = str(req.body?.deviceId, 40), fingerprint = str(req.body?.fingerprint, 64), sessionId = str(req.body?.sessionId, 40);
   // Return visitor: the stored ID first; the fingerprint catches cleared storage (identical hardware can collide).
   const byId = visits.filter(v => deviceId && v.deviceId === deviceId);
   const earlier = byId.length ? byId : visits.filter(v => fingerprint && v.fingerprint === fingerprint);
   const sessions = new Set(earlier.map(v => v.sessionId).concat(sessionId)).size;
   visits.unshift({
-    time: new Date().toISOString(), ip, page: str(page), referrer: str(referrer), ...geo, ...identify(geo.org), rdns,
+    time: new Date().toISOString(), ip, page: str(page), referrer: str(referrer), ...geo, ...net, rdns,
     deviceId, fingerprint, sessionId, sessions, bot: req.body?.bot === true,
     matchedBy: byId.length ? 'device ID' : earlier.length ? 'fingerprint' : '',
     preciseLat: num(preciseLat), preciseLng: num(preciseLng), preciseAccuracy: num(preciseAccuracy),
@@ -120,4 +141,5 @@ app.options('/collect', (req, res) => {
 app.get('/api/visits', (req, res) => res.json(visits));
 
 if (require.main === module) app.listen(PORT, () => console.log(`Server running at http://localhost:${PORT}`));
+app._resetTorCacheForTests = () => { torExits = null; torFetchedAt = 0; }; // the 1-hour Tor-list cache otherwise outlives a test
 module.exports = app;
