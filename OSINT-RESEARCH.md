@@ -12,7 +12,8 @@ Researched via web search and spot-tested with curl from this machine. "Verified
 | **RIR records (ARIN/RIPE/APNIC/RDAP)** | not reachable from this sandbox (connection timed out to `rdap.org`) | Standard protocol; try from your own machine. This is the authoritative source — ipinfo and HackerTarget are just wrappers around this data |
 | **crt.sh by IP address** | **tested, does not work** — `crt.sh/?q=<ip>&output=json` returns 404 | crt.sh (Certificate Transparency) only searches by *domain*, not by IP. Useful in the *other* direction: domain → subdomains/infrastructure, not for identifying a visitor's IP |
 | **SpiderFoot** (open source, `github.com/smicallef/spiderfoot`) | no (not run) | 200+ correlated OSINT modules (IP, ASN, domain, email). Overkill to embed in a Node app, but worth citing as "the professional-grade version of what this project does" in your report |
-| **Shodan / Censys** | no (needs account + API key) | Shows exposed services/banners on an IP — can suggest "this is a corporate VPN gateway," not a company name directly |
+| **Shodan InternetDB** | **yes**, tested: `curl https://internetdb.shodan.io/1.1.1.1` → open ports, hostnames, CPEs, vulns, no key | Free, no key, no account — rare for Shodan data. **Wired in**: adds hostnames/ports from Shodan's own internet-wide scanning to every visit and to `/api/whoami`/`privacy-ceiling.html`. Legitimate because Shodan is scanning the public internet itself, not querying breach data. 404 = that IP was never scanned, handled as "no data," not an error |
+| **Shodan search / Censys search** | no (needs free account + API key) | Broader than InternetDB (full search, not per-IP lookup) but needs you to create an account — held off |
 
 ## 2. VPN / proxy / Tor / hosting detection (strengthens the "cloud / VPN" network-type label, currently just an ASN-name keyword guess)
 
@@ -30,6 +31,9 @@ Researched via web search and spot-tested with curl from this machine. "Verified
 - **ipleak.net / dnsleaktest.com** — check whether a VPN is actually leaking your real IP via WebRTC/DNS. Relevant to the WebRTC-leak point already in the Flask version's README.
 - **CanvasBlocker, Canvas Defender, Chameleon** (browser extensions) and Firefox's built-in `privacy.resistFingerprinting` — the real defenses behind the claims already in `COUNTERMEASURES.md`.
 - Academic survey: *Browser Fingerprinting Using WebAssembly* (arXiv 2506.00719) — citable source for the canvas/WebAssembly fingerprinting technique.
+
+## 3b. Deliberately excluded: breach/leak lookup services
+Searching further surfaced "data breach search engines" (Leak-Lookup, DeHashed, and similar) that let you search by IP, email, or username. These are not OSINT in the sense used above — they query **stolen data** (leaked databases, hacked forums), not public records or legitimate internet scanning. Even though the search page is public, what it searches isn't. Querying one about your own site's visitors would cross the exact line this project draws elsewhere: it stops being "clever legal data assembly" and becomes "using breached data about people who never agreed to be in it." Not implemented, and shouldn't be, by this project or in your report's recommendations.
 
 ## 4. What I did not find — and why it doesn't exist, not just "I didn't search hard enough"
 

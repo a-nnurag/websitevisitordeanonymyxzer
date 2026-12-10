@@ -14,7 +14,7 @@
   <h1>Visitors</h1>
   <table id="visits">
     <thead>
-      <tr><th>Time</th><th>Company</th><th>Network type</th><th>Visitor</th><th>Sessions</th><th>Recognised by</th><th>Fingerprint</th><th>Bot</th><th>Reverse DNS</th><th>ASN owner</th><th>City</th><th>Region</th><th>Country</th><th>Postal</th><th>IP-based Lat,Lng</th><th>Timezone</th><th>Precise Lat,Lng (opt-in)</th><th>Fix source (inferred)</th><th>Connection</th><th>Page</th><th>Referrer</th><th>IP</th></tr>
+      <tr><th>Time</th><th>Company</th><th>Network type</th><th>Visitor</th><th>Sessions</th><th>Recognised by</th><th>Fingerprint</th><th>Bot</th><th>Reverse DNS</th><th>ASN owner</th><th>Shodan hostnames</th><th>Shodan open ports</th><th>City</th><th>Region</th><th>Country</th><th>Postal</th><th>IP-based Lat,Lng</th><th>Timezone</th><th>Precise Lat,Lng (opt-in)</th><th>Fix source (inferred)</th><th>Connection</th><th>Page</th><th>Referrer</th><th>IP</th></tr>
     </thead>
     <tbody></tbody>
   </table>
@@ -37,6 +37,8 @@
           <td>${v.bot ? 'yes' : ''}</td>
           <td>${e(v.rdns)}</td>
           <td>${e(v.org)}</td>
+          <td>${e(v.shodanHostnames)}</td>
+          <td>${e(v.shodanPorts)}</td>
           <td>${e(v.city)}</td>
           <td>${e(v.region)}</td>
           <td>${e(v.country)}</td>

@@ -104,6 +104,25 @@ test('snippet sends IDs only after consent', async () => {
   }
 });
 
+test('Shodan InternetDB enriches a visit, and a 404 (never scanned) is handled, not crashed', async () => {
+  const stub = global.fetch;
+  global.fetch = (url, opts) => {
+    if (String(url).startsWith(base)) return realFetch(url, opts);
+    if (String(url).includes('internetdb.shodan.io')) return Promise.resolve({ ok: true, json: async () => ({ hostnames: ['gw.acme.example'], ports: [22, 443] }) });
+    return Promise.resolve({ ok: true, json: async () => ({ org: 'AS64500 Acme Corp' }), text: async () => '' });
+  };
+  await post({ page: 'p', deviceId: 'idb1' }, { 'X-Forwarded-For': '198.51.100.40' });
+  let v = (await (await fetch(base + '/api/visits', { headers: auth('s3cret') })).json())[0];
+  assert.deepStrictEqual([v.shodanHostnames, v.shodanPorts], ['gw.acme.example', '22, 443']);
+
+  global.fetch = (url, opts) => (String(url).startsWith(base) ? realFetch(url, opts) :
+    String(url).includes('internetdb.shodan.io') ? Promise.resolve({ ok: false, status: 404 }) : Promise.resolve({ ok: true, json: async () => ({}), text: async () => '' }));
+  await post({ page: 'p', deviceId: 'idb2' }, { 'X-Forwarded-For': '198.51.100.41' });
+  v = (await (await fetch(base + '/api/visits', { headers: auth('s3cret') })).json())[0];
+  assert.deepStrictEqual([v.shodanHostnames, v.shodanPorts], ['', '']);
+  global.fetch = stub;
+});
+
 test('whoami is public (no password) and never exceeds the company-level ceiling', async () => {
   const r = await fetch(base + '/api/whoami', { headers: { 'X-Forwarded-For': '198.51.100.20' } });
   assert.strictEqual(r.status, 200);

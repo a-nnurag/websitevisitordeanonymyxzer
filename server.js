@@ -96,6 +96,16 @@ async function lookupIp(ip) {
 const resolver = new dns.Resolver({ timeout: 2000, tries: 1 });
 const reverseDns = ip => (isPrivate(ip) ? Promise.resolve('') : resolver.reverse(ip).then(n => n[0] || '', () => ''));
 
+// Shodan InternetDB (OSINT-RESEARCH.md): free, no key. Open ports/hostnames/CPEs/vulns from Shodan's own internet-wide
+// scanning — legitimate because it's Shodan scanning the public internet, not a breach/leak lookup. 404 = IP never scanned.
+async function internetDb(ip) {
+  if (isPrivate(ip)) return null;
+  try {
+    const r = await fetch(`https://internetdb.shodan.io/${ip}`);
+    return r.ok ? await r.json() : null;
+  } catch { return null; }
+}
+
 // IP -> company. Only a network that is neither a consumer ISP nor cloud/VPN says anything about an employer.
 // shortcut: keyword match on the ASN owner, misfiles some names; commercial tools use a curated IP-to-company database
 async function identify(org, ip) {
@@ -113,7 +123,7 @@ app.post('/collect', async (req, res) => {
   const ip = clientIp(req);
   if (limited(ip)) return res.sendStatus(429);
   const { page, referrer, preciseLat, preciseLng, preciseAccuracy, fix, conn } = req.body || {};
-  const [geo, rdns] = await Promise.all([lookupIp(ip), reverseDns(ip)]);
+  const [geo, rdns, idb] = await Promise.all([lookupIp(ip), reverseDns(ip), internetDb(ip)]);
   const net = await identify(geo.org, ip);
   const deviceId = str(req.body?.deviceId, 40), fingerprint = str(req.body?.fingerprint, 64), sessionId = str(req.body?.sessionId, 40);
   // Return visitor: the stored ID first; the fingerprint catches cleared storage (identical hardware can collide).
@@ -122,6 +132,7 @@ app.post('/collect', async (req, res) => {
   const sessions = new Set(earlier.map(v => v.sessionId).concat(sessionId)).size;
   visits.unshift({
     time: new Date().toISOString(), ip, page: str(page), referrer: str(referrer), ...geo, ...net, rdns,
+    shodanHostnames: idb?.hostnames?.join(', ') || '', shodanPorts: idb?.ports?.join(', ') || '',
     deviceId, fingerprint, sessionId, sessions, bot: req.body?.bot === true,
     matchedBy: byId.length ? 'device ID' : earlier.length ? 'fingerprint' : '',
     preciseLat: num(preciseLat), preciseLng: num(preciseLng), preciseAccuracy: num(preciseAccuracy),
@@ -143,9 +154,9 @@ app.get('/api/visits', (req, res) => res.json(visits));
 // Public on purpose: it only ever reveals the caller's own ceiling (see OSINT-RESEARCH.md §4), never anyone else's.
 app.get('/api/whoami', async (req, res) => {
   const ip = clientIp(req);
-  const [geo, rdns] = await Promise.all([lookupIp(ip), reverseDns(ip)]);
+  const [geo, rdns, idb] = await Promise.all([lookupIp(ip), reverseDns(ip), internetDb(ip)]);
   const net = await identify(geo.org, ip);
-  res.json({ ip, ...geo, ...net, rdns });
+  res.json({ ip, ...geo, ...net, rdns, shodanHostnames: idb?.hostnames || [], shodanPorts: idb?.ports || [] });
 });
 
 if (require.main === module) app.listen(PORT, () => console.log(`Server running at http://localhost:${PORT}`));
