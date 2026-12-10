@@ -104,6 +104,21 @@ test('snippet sends IDs only after consent', async () => {
   }
 });
 
+test('reverse-geocodes the precise GPS fix to a place name, only when one was sent', async () => {
+  const stub = global.fetch;
+  global.fetch = (url, opts) => (String(url).startsWith(base) ? realFetch(url, opts) :
+    String(url).includes('nominatim.openstreetmap.org') ? Promise.resolve({ ok: true, json: async () => ({ display_name: 'Sector 135, Noida, India' }) }) :
+    Promise.resolve({ ok: true, json: async () => ({}), text: async () => '' }));
+  await post({ page: 'p', preciseLat: 28.4961, preciseLng: 77.4003 }, { 'X-Forwarded-For': '198.51.100.70' });
+  let v = (await (await fetch(base + '/api/visits', { headers: auth('s3cret') })).json())[0];
+  assert.strictEqual(v.preciseName, 'Sector 135, Noida, India');
+
+  await post({ page: 'p' }, { 'X-Forwarded-For': '198.51.100.71' }); // no precise fix: no geocode attempted, no crash
+  global.fetch = stub;
+  v = (await (await fetch(base + '/api/visits', { headers: auth('s3cret') })).json())[0];
+  assert.strictEqual(v.preciseName, '');
+});
+
 test('a third party that never responds does not hang the request past the fetch timeout', async () => {
   const stub = global.fetch;
   global.fetch = (url, opts) => (String(url).startsWith(base) ? realFetch(url, opts) :

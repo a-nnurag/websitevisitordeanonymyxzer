@@ -52,7 +52,18 @@ const num = v => (typeof v === 'number' && Number.isFinite(v) ? v : '');
 // Every outbound OSINT lookup goes through this: a bare fetch() with no timeout can hang a whole /collect or /api/whoami
 // request if the third party stalls, which Render's own gateway eventually turns into a 502 for the visitor. 4s leaves
 // room for 3-4 lookups to run in parallel well inside a typical proxy timeout.
-const fetchTimed = (url, ms = 4000) => fetch(url, { signal: AbortSignal.timeout(ms) });
+const fetchTimed = (url, opts = {}, ms = 4000) => fetch(url, { ...opts, signal: AbortSignal.timeout(ms) });
+
+// OSM Nominatim (free, no key): turns a lat/lng into a readable place name. Only called for the opt-in precise GPS
+// fix (rare compared to page views), and with the descriptive User-Agent Nominatim's usage policy requires.
+async function reverseGeocode(lat, lng) {
+  try {
+    const r = await fetchTimed(`https://nominatim.openstreetmap.org/reverse?lat=${lat}&lon=${lng}&format=json`,
+      { headers: { 'User-Agent': 'websitevisitordeanonymyxzer college project (github.com/a-nnurag/websitevisitordeanonymyxzer)' } });
+    const d = await r.json();
+    return d.display_name || '';
+  } catch { return ''; }
+}
 
 // Tor Project's own exit-node list (OSINT-RESEARCH.md #2): free, official, no key. Refreshed hourly, reused across requests.
 let torExits = null, torFetchedAt = 0;
@@ -158,6 +169,8 @@ app.post('/collect', async (req, res) => {
   const [geo, rdns, idb, second] = await Promise.all([lookupIp(ip), reverseDns(ip), internetDb(ip), secondOpinion(isPrivate(ip) ? '8.8.8.8' : ip)]);
   const net = await identify(geo.org, ip);
   const conf = locConfidence(geo, second);
+  const pLat = num(preciseLat), pLng = num(preciseLng);
+  const preciseName = pLat !== '' ? await reverseGeocode(pLat, pLng) : '';
   const deviceId = str(req.body?.deviceId, 40), fingerprint = str(req.body?.fingerprint, 64), sessionId = str(req.body?.sessionId, 40);
   // Return visitor: the stored ID first; the fingerprint catches cleared storage (identical hardware can collide).
   const byId = visits.filter(v => deviceId && v.deviceId === deviceId);
@@ -168,7 +181,7 @@ app.post('/collect', async (req, res) => {
     shodanHostnames: idb?.hostnames?.join(', ') || '', shodanPorts: idb?.ports?.join(', ') || '',
     deviceId, fingerprint, sessionId, sessions, bot: req.body?.bot === true,
     matchedBy: byId.length ? 'device ID' : earlier.length ? 'fingerprint' : '',
-    preciseLat: num(preciseLat), preciseLng: num(preciseLng), preciseAccuracy: num(preciseAccuracy),
+    preciseLat: pLat, preciseLng: pLng, preciseAccuracy: num(preciseAccuracy), preciseName,
     fix: str(fix, 100), conn: str(conn, 100)
   });
   visits.length = Math.min(visits.length, MAX_VISITS);

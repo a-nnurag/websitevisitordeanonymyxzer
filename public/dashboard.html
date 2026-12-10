@@ -20,7 +20,7 @@
   <p><button onclick="recenterMap()">Recenter map</button></p>
   <table id="visits">
     <thead>
-      <tr><th>Time</th><th>Company</th><th>Network type</th><th>Visitor</th><th>Sessions</th><th>Recognised by</th><th>Fingerprint</th><th>Bot</th><th>Reverse DNS</th><th>ASN owner</th><th>Shodan hostnames</th><th>Shodan open ports</th><th>City</th><th>Region</th><th>Country</th><th>Postal</th><th>IP-based Lat,Lng</th><th>Location uncertainty</th><th>Timezone</th><th>Precise Lat,Lng (opt-in)</th><th>Fix source (inferred)</th><th>Connection</th><th>Page</th><th>Referrer</th><th>IP</th></tr>
+      <tr><th>Time</th><th>Company</th><th>Network type</th><th>Visitor</th><th>Sessions</th><th>Recognised by</th><th>Fingerprint</th><th>Bot</th><th>Reverse DNS</th><th>ASN owner</th><th>Shodan hostnames</th><th>Shodan open ports</th><th>City</th><th>Region</th><th>Country</th><th>Postal</th><th>IP-based Lat,Lng</th><th>Location uncertainty</th><th>Timezone</th><th>Precise Lat,Lng (opt-in)</th><th>Precise location name</th><th>Fix source (inferred)</th><th>Connection</th><th>Page</th><th>Referrer</th><th>IP</th></tr>
     </thead>
     <tbody></tbody>
   </table>
@@ -49,7 +49,7 @@
         }
         if (v.preciseLat !== '') { // opt-in browser GPS/Wi-Fi fix
           L.circleMarker([v.preciseLat, v.preciseLng], { color: 'green', radius: 5 }).addTo(markers)
-            .bindPopup(`Precise (opt-in, ±${Math.round(v.preciseAccuracy)}m)<br>${esc(v.fix)}`);
+            .bindPopup(`Precise (opt-in, ±${Math.round(v.preciseAccuracy)}m)<br>${esc(v.fix)}<br>${esc(v.preciseName || '(name lookup unavailable)')}`);
           pts.push([v.preciseLat, v.preciseLng]);
         }
       }
@@ -80,6 +80,7 @@
           <td>±${e(v.locUncertaintyKm)}km${v.locDisagreementKm !== '' ? ` (2nd source ${e(v.locDisagreementKm)}km away)` : ''}</td>
           <td>${e(v.timezone)}</td>
           <td>${v.preciseLat !== '' ? e(v.preciseLat + ',' + v.preciseLng + ' (±' + Math.round(v.preciseAccuracy) + 'm)') : ''}</td>
+          <td>${e(v.preciseName)}</td>
           <td>${e(v.fix)}</td>
           <td>${e(v.conn)}</td>
           <td>${e(v.page)}</td>
