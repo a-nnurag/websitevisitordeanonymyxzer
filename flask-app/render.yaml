@@ -1,0 +1,11 @@
+services:
+  - type: web
+    name: visitor-dashboard
+    runtime: python
+    buildCommand: pip install -r requirements.txt
+    startCommand: gunicorn app:app --bind 0.0.0.0:$PORT
+    envVars:
+      - key: BEHIND_PROXY
+        value: "1"
+      - key: DASHBOARD_PASSWORD
+        sync: false # you type the value in the Render dashboard, so it never lands in git

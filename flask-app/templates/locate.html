@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Location sources demo</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<style>
+body{font:15px system-ui;margin:0;padding:12px;max-width:760px;margin:auto}
+#map{height:340px;border-radius:8px}button{padding:8px 12px;margin:4px 4px 4px 0}
+pre{background:#f4f4f4;padding:8px;border-radius:6px;white-space:pre-wrap}
+</style></head><body>
+<h2>Where am I? Compare location sources</h2>
+<p>Test on your own device only. Nothing is stored; the IP lookup sends your IP to ipwho.is and the address lookup sends your coordinates to OpenStreetMap (Nominatim).</p>
+<button id="go">1. Locate (IP + GPS/Wi-Fi)</button>
+<button id="ble">2. Nearby Bluetooth device</button>
+<div id="map"></div>
+<pre id="out">Press a button.</pre>
+<script>
+const out = document.getElementById("out"), log = s => out.textContent += "\n" + s;
+const map = L.map("map").setView([20, 78], 4);
+L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {attribution: "© OpenStreetMap"}).addTo(map);
+const km = (a, b, c, d) => { // haversine
+  const r = Math.PI / 180, h = Math.sin((c - a) * r / 2) ** 2 + Math.cos(a * r) * Math.cos(c * r) * Math.sin((d - b) * r / 2) ** 2;
+  return 12742 * Math.asin(Math.sqrt(h));
+};
+
+// Source 1: IP address -> city/ISP-level guess
+async function ipLoc() {
+  const j = await (await fetch("https://ipwho.is/")).json();
+  if (!j.success) throw new Error(j.message);
+  L.marker([j.latitude, j.longitude]).addTo(map).bindPopup("IP guess: " + j.city).openPopup();
+  log(`IP ${j.ip}: ${j.city}, ${j.region} (${j.connection?.isp}) @ ${j.latitude},${j.longitude}  [city-level]`);
+  return j;
+}
+
+// Sources 2-4: browser Geolocation. The OS fuses GPS + Wi-Fi + cell and the page can't see which was used,
+// so we infer it from the reported accuracy radius.
+const how = a => a < 30 ? "likely GPS" : a < 300 ? "likely Wi-Fi positioning" : "likely cell tower / coarse";
+const geo = hi => new Promise((ok, no) => navigator.geolocation.getCurrentPosition(ok, no, {enableHighAccuracy: hi, timeout: 20000, maximumAge: 0}));
+
+// Reverse geocoding: coordinates -> nearest street address. Nominatim allows 1 request/second, so only the best fix is sent.
+async function address(la, lo) {
+  const r = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${la}&lon=${lo}`);
+  if (!r.ok) throw new Error("HTTP " + r.status);
+  const j = await r.json();
+  if (!j.display_name) throw new Error(j.error || "no address found");
+  return j.display_name;
+}
+
+document.getElementById("go").onclick = async () => {
+  out.textContent = "Working...";
+  let ip; try { ip = await ipLoc(); } catch (e) { log("IP lookup failed: " + e.message); }
+  if (!navigator.geolocation) return log("Geolocation not supported");
+  if (!isSecureContext) return log("Geolocation needs HTTPS or localhost (see how-to).");
+  let best;
+  for (const hi of [false, true]) { // low-power (Wi-Fi/cell) then high-accuracy (GPS)
+    try {
+      const {latitude: la, longitude: lo, accuracy: ac} = (await geo(hi)).coords;
+      if (!best || ac < best.ac) best = {la, lo, ac};
+      L.circle([la, lo], {radius: ac, color: hi ? "green" : "orange"}).addTo(map);
+      L.marker([la, lo]).addTo(map).bindPopup(hi ? "High accuracy" : "Low accuracy");
+      map.setView([la, lo], 15);
+      log(`${hi ? "High" : "Low"}-accuracy fix: ${la.toFixed(5)},${lo.toFixed(5)} ±${Math.round(ac)} m (${how(ac)})` +
+          (ip ? `; ${km(la, lo, ip.latitude, ip.longitude).toFixed(1)} km from the IP guess` : ""));
+    } catch (e) { log((hi ? "High" : "Low") + "-accuracy failed: " + e.message); }
+  }
+  if (best) {
+    try { log(`Nearest address: ${await address(best.la, best.lo)} (fix is ±${Math.round(best.ac)} m)`); }
+    catch (e) { log("Address lookup failed: " + e.message); }
+  }
+  const c = navigator.connection; // Chrome/Android only
+  if (c) log(`Connection: ${c.effectiveType}, type=${c.type ?? "n/a"}`);
+};
+
+// Bluetooth: proximity, not location. Browser forces the user to pick the device; no silent scanning.
+document.getElementById("ble").onclick = async () => {
+  if (!navigator.bluetooth) return log("Web Bluetooth not supported (use Chrome/Edge, HTTPS or localhost).");
+  try {
+    const d = await navigator.bluetooth.requestDevice({acceptAllDevices: true});
+    log("Bluetooth device you picked: " + (d.name || d.id));
+    if (d.watchAdvertisements) {
+      d.addEventListener("advertisementreceived", e => log(`  RSSI ${e.rssi} dBm ~ ${(10 ** ((-59 - e.rssi) / 20)).toFixed(1)} m`));
+      await d.watchAdvertisements();
+    }
+  } catch (e) { log("Bluetooth: " + e.message); }
+};
+</script></body></html>

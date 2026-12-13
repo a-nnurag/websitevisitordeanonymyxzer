@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>What does a website know about you?</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+<main>
+  <h1>What does a website know about you?</h1>
+  <p>This is a college computer networks demo. If you agree, this page records your IP address, reverse DNS name,
+     the ISP/location of your IP, a browser fingerprint and a WebRTC test, and shows you the result.
+     It also loads Snitcher, a commercial visitor-identification service, so the results can be compared.
+     Nothing is collected until you click the button.</p>
+  <button id="go">I agree, show me</button>
+
+  <section id="out" hidden>
+    <h2>What we learned</h2>
+    <table id="results"></table>
+    <h2>How to protect yourself</h2>
+    <ul>
+      <li><b>IP address / ISP / location:</b> use a VPN or Tor. A website always sees the IP it talks to.</li>
+      <li><b>WebRTC leak:</b> use Firefox (<code>media.peerconnection.enabled = false</code>), Brave, or a VPN with WebRTC protection.</li>
+      <li><b>Fingerprint:</b> Tor Browser or Brave make browsers look alike or randomise canvas, so the fingerprint stops being unique.</li>
+    </ul>
+  </section>
+</main>
+
+<script>
+// cyrb53: small fast string hash (crypto.subtle is unavailable on plain-http LAN addresses).
+function hash(str) {
+  let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
+  for (let i = 0; i < str.length; i++) {
+    const c = str.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 2654435761); h2 = Math.imul(h2 ^ c, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(16);
+}
+
+// Canvas fingerprint: GPU, driver and font rendering make the pixels slightly different per device.
+function canvasHash() {
+  const c = document.createElement("canvas"), x = c.getContext("2d");
+  c.width = 240; c.height = 60;
+  x.textBaseline = "top"; x.font = "16px Arial"; x.fillStyle = "#f60"; x.fillRect(100, 1, 62, 20);
+  x.fillStyle = "#069"; x.fillText("Networks project \u{1F600}", 2, 15);
+  x.fillStyle = "rgba(102,204,0,0.7)"; x.fillText("Networks project \u{1F600}", 4, 17);
+  return hash(c.toDataURL());
+}
+
+function webgl() {
+  const gl = document.createElement("canvas").getContext("webgl");
+  if (!gl) return "none";
+  const d = gl.getExtension("WEBGL_debug_renderer_info");
+  return d ? gl.getParameter(d.UNMASKED_VENDOR_WEBGL) + " | " + gl.getParameter(d.UNMASKED_RENDERER_WEBGL) : "hidden";
+}
+
+// Font detection: a font is installed if text drawn in it has a different width than the fallback.
+function fonts() {
+  const list = ["Arial", "Calibri", "Cambria", "Comic Sans MS", "Consolas", "Courier New", "Georgia", "Helvetica",
+                "Impact", "Segoe UI", "Tahoma", "Times New Roman", "Trebuchet MS", "Verdana", "Ubuntu", "Roboto",
+                "San Francisco", "Menlo", "Noto Sans", "Mangal", "Nirmala UI"];
+  const x = document.createElement("canvas").getContext("2d"), t = "mmmmmmmmmmlli1WW";
+  x.font = "72px monospace"; const base = x.measureText(t).width;
+  return list.filter(f => { x.font = `72px '${f}', monospace`; return x.measureText(t).width !== base; });
+}
+
+function attributes() {
+  return {
+    userAgent: navigator.userAgent, platform: navigator.platform, languages: navigator.languages.join(","),
+    timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    screen: `${screen.width}x${screen.height}x${screen.colorDepth} @${devicePixelRatio}`,
+    cpuCores: navigator.hardwareConcurrency, memoryGB: navigator.deviceMemory ?? "hidden",
+    touchPoints: navigator.maxTouchPoints, cookies: navigator.cookieEnabled, doNotTrack: navigator.doNotTrack,
+    canvas: canvasHash(), webgl: webgl(), fonts: fonts().join(","),
+  };
+}
+
+// WebRTC: the browser gathers ICE candidates (its own IPs) so peers can connect.
+// "host" candidates = local IPs (modern browsers hide them as xxxx.local), "srflx" = public IP seen by the STUN server.
+function webrtcIPs() {
+  return new Promise(resolve => {
+    if (!window.RTCPeerConnection) return resolve([]);
+    const ips = new Set(), pc = new RTCPeerConnection({ iceServers: [{ urls: "stun:stun.l.google.com:19302" }] });
+    const done = () => { pc.close(); resolve([...ips]); };
+    pc.createDataChannel("x");
+    pc.onicecandidate = e => {
+      if (!e.candidate) return done();
+      const ip = e.candidate.candidate.split(" ")[4];  // candidate line: foundation component proto priority IP port ...
+      if (ip) ips.add(ip);
+    };
+    pc.createOffer().then(o => pc.setLocalDescription(o)).catch(done);
+    setTimeout(done, 3000);
+  });
+}
+
+function row(k, v) {
+  const tr = document.createElement("tr");
+  tr.innerHTML = "<th></th><td></td>";
+  tr.cells[0].textContent = k; tr.cells[1].textContent = v ?? "-";
+  document.getElementById("results").append(tr);
+}
+
+// Snitcher (commercial B2B visitor identification), loaded only after consent. Its results show in the Snitcher web dashboard.
+function loadSnitcher() {
+!function(e){"use strict";var t=e&&e.namespace;if(t&&e.profileId&&e.cdn){var i=window[t];if(i&&Array.isArray(i)||(i=window[t]=[]),!i.initialized&&!i.loaded)if(i._loaded)console&&console.warn("[Radar] Duplicate initialization attempted");else{i._loaded=!0;["track","page","identify","company","group","alias","ready","debug","on","off","once","trackClick","trackSubmit","trackLink","trackForm","pageview","screen","reset","register","setAnonymousId","addSourceMiddleware","addIntegrationMiddleware","addDestinationMiddleware","giveCookieConsent","denyCookieConsent"].forEach((function(e){var a;i[e]=(a=e,function(){var e=window[t];if(e.initialized)return e[a].apply(e,arguments);var i=[].slice.call(arguments);return i.unshift(a),e.push(i),e})})),-1===e.apiEndpoint.indexOf("http")&&(e.apiEndpoint="https://"+e.apiEndpoint),i.bootstrap=function(){var t,i=document.createElement("script");i.async=!0,i.type="text/javascript",i.id="radar_",i.setAttribute("data-settings",JSON.stringify(e)),i.src=[-1!==(t=e.cdn).indexOf("http")?"":"https://",t,"/releases/latest/radar.min.js"].join("");var a=document.scripts[0];a.parentNode.insertBefore(i,a)},i.bootstrap()}}else"undefined"!=typeof console&&console.error("[Radar] Configuration incomplete")}({
+  "apiEndpoint": "radar.snitcher.com",
+  "cdn": "cdn.snitcher.com",
+  "namespace": "Snitcher",
+  "profileId": "ssNkHw9APk"
+});
+}
+
+document.getElementById("go").onclick = async e => {
+  e.target.disabled = true; e.target.textContent = "Collecting...";
+  loadSnitcher();
+  const attrs = attributes(), fingerprint = hash(JSON.stringify(attrs)), webrtc_ips = await webrtcIPs();
+  const r = await fetch("/collect", { method: "POST", headers: { "Content-Type": "application/json" },
+                                      body: JSON.stringify({ fingerprint, attrs, webrtc_ips }) });
+  const s = await r.json(), i = s.ipinfo;
+  row("IP address (seen by server)", s.ip);
+  row("Reverse DNS (PTR)", s.rdns);
+  if (i.note) row("Note", i.note);
+  row("Public IP", i.query);
+  row("Location", [i.city, i.regionName, i.country].filter(Boolean).join(", "));
+  row("ISP / Organisation", `${i.isp ?? "-"} / ${i.org ?? "-"}`);
+  row("ASN", i.as);
+  row("Mobile / Proxy-VPN / Hosting", `${i.mobile} / ${i.proxy} / ${i.hosting}`);
+  row("WebRTC IPs", webrtc_ips.join(", "));
+  row("Browser fingerprint", fingerprint);
+  row("Times this device visited", s.visits_by_this_device);
+  for (const [k, v] of Object.entries(attrs)) row("  " + k, v);
+  document.getElementById("out").hidden = false;
+  e.target.textContent = "Done";
+};
+</script>
+</body>
+</html>

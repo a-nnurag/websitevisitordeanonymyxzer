@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Visitor dashboard</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+<main>
+  <h1>Visitor dashboard ({{ visits|length }} visits)</h1>
+  <table>
+    <thead><tr>
+      <th>Time</th><th>IP / reverse DNS</th><th>Location / ISP / ASN</th><th>Flags</th>
+      <th>WebRTC IPs</th><th>Fingerprint</th><th>Details</th>
+    </tr></thead>
+    <tbody>
+    {% for v in visits %}{% set i = v.ipinfo %}
+    <tr>
+      <td>{{ v.time }}</td>
+      <td>{{ v.ip }}<br><small>{{ v.rdns or "no PTR record" }}</small>
+          {% if i.note %}<br><small>public: {{ i.query }}</small>{% endif %}</td>
+      <td>{% if i.error %}lookup failed: {{ i.error }}{% else %}
+          {{ i.city }}, {{ i.regionName }}, {{ i.country }}<br><small>{{ i.isp }} / {{ i.org }}<br>{{ i.as }}</small>{% endif %}</td>
+      <td>{% if i.mobile %}mobile {% endif %}{% if i.proxy %}<span class="leak">VPN/proxy</span> {% endif %}{% if i.hosting %}datacenter{% endif %}</td>
+      <td>{{ v.webrtc_ips|join(", ") }}
+          {% if v.leak %}<br><span class="leak">Extra public IP via WebRTC: {{ v.leak|join(", ") }}</span><br><small>(a real-IP leak if this visitor uses a VPN)</small>{% endif %}</td>
+      <td><code>{{ v.fingerprint }}</code><br><small>{{ v.device_visits }} visit(s) from this device</small></td>
+      <td><details><summary>show</summary>
+        <table>
+          <tr><th>User-Agent</th><td>{{ v.user_agent }}</td></tr>
+          <tr><th>Accept-Language</th><td>{{ v.accept_language }}</td></tr>
+          {% for k, val in v.attrs.items() %}<tr><th>{{ k }}</th><td>{{ val }}</td></tr>{% endfor %}
+        </table>
+      </details></td>
+    </tr>
+    {% else %}
+    <tr><td colspan="7">No visits yet. Open <a href="/">the home page</a> and click the button.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</main>
+</body>
+</html>
