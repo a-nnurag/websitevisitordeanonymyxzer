@@ -3,6 +3,7 @@ import tempfile
 from pathlib import Path
 
 import app
+import companies
 
 app.DB = Path(tempfile.mkdtemp()) / "test.db"
 app.reverse_dns = lambda ip: "host.example"
@@ -24,4 +25,84 @@ assert c.get("/dashboard", headers=fwd).status_code == 403  # tunnelled request 
 assert c.post("/collect", json=body, headers=fwd).json["ip"] == "198.51.100.9"  # real visitor IP via ngrok
 assert c.post("/collect", json=body, headers=fwd, environ_base={"REMOTE_ADDR": "192.168.1.20"}).json["ip"] == "192.168.1.20"  # header ignored from non-tunnel peers
 assert "sends your coordinates to OpenStreetMap" in c.get("/locate").get_data(as_text=True)  # third party is disclosed
+# company matching
+tmp = Path(tempfile.mkdtemp())
+assert companies.domain_of("https://www.Acme.com/x") == "acme.com" and companies.domain_of("a@acme.in") == "acme.in"
+assert companies.domain_of("a@gmail.com") is None and companies.domain_of("n/a") is None and companies.domain_of("http://[") is None
+(tmp / "c.csv").write_text("NAME,EMAIL_ADDR,Website\nA,a@gmail.com,\nB,b@beta.in,\nC,x@other.com,https://gamma.io\n", encoding="utf-8")
+assert companies.csv_domains(tmp / "c.csv") == {"beta.in", "gamma.io"}
+assert companies.parse_range("8.8.8.0/24") == "8.8.8.0/24" and companies.parse_range("8.0.0.0/8") is None
+assert companies.parse_range("10.0.0.1") is None and companies.parse_range("junk") is None
+assert companies.company_for("8.8.8.8", {"a.com": ["8.8.8.0/24"], "b.com": ["8.8.8.8/32"]}) is None  # shared provider
+companies.RANGES = tmp / "ranges.json"
+companies.RANGES.write_text('{"acme.test": ["203.0.113.0/24"]}', encoding="utf-8")
+assert "Possible company: acme.test" in c.get("/dashboard").get_data(as_text=True)
+app.ip_info = lambda ip: {"query": "203.0.113.5", "mobile": True}
+companies.RANGES.write_text('{"acme.test": ["203.0.113.0/24"]}', encoding="utf-8")
+app.DB = tmp / "mobile.db"
+c.post("/collect", json=body)
+assert "Possible company" not in c.get("/dashboard").get_data(as_text=True)  # mobile network: no label
+
+# learned mappings
+import sqlite3
+c = app.app.test_client(use_cookies=False)
+app.DB = tmp / "old.db"
+old = sqlite3.connect(app.DB)  # a database from before the email field must keep working
+old.execute("CREATE TABLE visits (id INTEGER PRIMARY KEY, time TEXT, ip TEXT, rdns TEXT, ipinfo TEXT,"
+            " user_agent TEXT, accept_language TEXT, fingerprint TEXT, attrs TEXT, webrtc_ips TEXT)")
+old.close()
+companies.RANGES = tmp / "none.json"
+app.ip_info = lambda ip: {"query": "203.0.113.7"}
+label = "Possible company: beta.in"
+assert c.post("/collect", json=body).json["domain"] is None
+assert c.post("/collect", json={**body, "email": "a@gmail.com"}).json["domain"] is None
+assert c.post("/collect", json={**body, "email": "priya@beta.in"}).json["domain"] == "beta.in"
+page = c.get("/dashboard").get_data(as_text=True)
+assert "Gave an email at beta.in" in page and label in page and "priya" not in page
+assert b"priya" not in app.DB.read_bytes()  # the address itself is never stored
+c.post("/collect", json={**body, "email": "x@other.io"})
+assert "Possible company" not in c.get("/dashboard").get_data(as_text=True)  # two domains on one IP: no guess
+app.DB = tmp / "shared.db"
+app.ip_info = lambda ip: {"query": "203.0.113.8", "mobile": True}
+c.post("/collect", json={**body, "email": "priya@beta.in"})
+c.post("/collect", json=body)
+assert label not in c.get("/dashboard").get_data(as_text=True)  # nothing is learned from a mobile address
+home = c.get("/").get_data(as_text=True)
+assert home.index('field.value = ""') < home.index("  loadSnitcher();\n  const attrs".replace("\n", "\r\n" if "\r\n" in home else "\n"))
+
+# device location
+app.DB = tmp / "loc.db"
+app.reverse_geocode = lambda lat, lon: "Test Road, Lucknow"
+app.ip_info = lambda ip: {"query": "203.0.113.9", "lat": 26.9, "lon": 80.9}
+app.OFFICES = tmp / "offices.csv"
+app.OFFICES.write_text("name,lat,lon\nTest College,26.8468,80.9463\n", encoding="utf-8")
+fix = {"lat": 26.8467, "lon": 80.9462, "accuracy": 12}
+r = c.post("/collect", json={**body, "location": fix})
+assert r.json["location"]["source"] == "likely GPS" and r.json["location"]["address"] == "Test Road, Lucknow"
+page = c.get("/dashboard").get_data(as_text=True)
+assert "At office: Test College" in page and "km from the IP guess" in page and "Test Road" in page
+for bad in (None, "x", {}, {"lat": "nan", "lon": 1, "accuracy": 1}, {"lat": 91, "lon": 1, "accuracy": 1}, {"lat": 10 ** 400, "lon": 1, "accuracy": 1}):
+    assert c.post("/collect", json={**body, "location": bad}).json["location"] is None, bad
+assert app.nearby_office({"lat": 26.8467, "lon": 80.9462, "accuracy": 5000}) is None  # too coarse to claim
+assert c.post("/collect", json={**body, "attrs": {"x": "A" * 6000}}).status_code == 200
+assert c.post("/collect", json={**body, "attrs": "junk"}).status_code == 200
+assert c.get("/dashboard").status_code == 200  # oversized or odd attrs no longer break it
+
+# cookie
+app.DB = tmp / "cookie.db"
+app.ip_info = lambda ip: {"query": "203.0.113.10"}
+me, other = app.app.test_client(), app.app.test_client()
+r = me.post("/collect", json=body)
+cookie = r.headers["Set-Cookie"]
+assert "HttpOnly" in cookie and "SameSite=Lax" in cookie and "Max-Age=7776000" in cookie and "Secure" not in cookie
+assert "Secure" in other.post("/collect", json=body, headers={"X-Forwarded-Proto": "https"}).headers["Set-Cookie"]
+assert me.post("/collect", json={**body, "email": "a@delta.in"}).json["visits_by_this_browser"] == 2
+assert "Same browser gave delta.in" in me.get("/dashboard").get_data(as_text=True)  # the earlier anonymous visit is linked
+forged = app.app.test_client(use_cookies=False).post("/collect", json=body, headers={"Cookie": "vid=<script>"})
+assert "script" not in forged.headers["Set-Cookie"]
+assert me.post("/forget").status_code == 204
+assert "delta.in" not in me.get("/dashboard").get_data(as_text=True)
+with app.db() as con:
+    assert con.execute("SELECT COUNT(*) FROM visits").fetchone()[0] == 2  # only my rows were deleted
+
 print("all tests passed")

@@ -1,3 +1,5 @@
 visits.db
+offices.csv
+company_ranges.json
 __pycache__/
 .env

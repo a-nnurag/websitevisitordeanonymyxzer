@@ -11,9 +11,16 @@
   <h1>What does a website know about you?</h1>
   <p>This is a college computer networks demo. If you agree, this page records your IP address, reverse DNS name,
      the ISP/location of your IP, a browser fingerprint and a WebRTC test, and shows you the result.
+     It sets a cookie so we recognise this browser for 90 days, and links an email domain you give to your earlier visits.
+     Your browser will also ask to share your location; if you allow it, we store it and send it to OpenStreetMap to get the address.
      It also loads Snitcher, a commercial visitor-identification service, so the results can be compared.
      Nothing is collected until you click the button.</p>
+  <p><label for="email">Work or college email (optional)</label><br>
+     <input id="email" type="email" autocomplete="off"><br>
+     <small>We keep only the part after @, and may show it next to other visits from the same network.</small></p>
   <button id="go">I agree, show me</button>
+  <p><button id="forget">Forget me</button> <small>Deletes our cookie and this browser's visits (not what Snitcher holds).</small></p>
+  <p><a href="/locate">Compare location sources and Bluetooth on your own device</a> (nothing stored)</p>
 
   <section id="out" hidden>
     <h2>What we learned</h2>
@@ -96,6 +103,17 @@ function webrtcIPs() {
   });
 }
 
+// GPS / Wi-Fi / cell fix, only if the visitor allows it (HTTPS or localhost). Never holds up the page for over 20 s.
+function deviceLocation() {
+  return new Promise(resolve => {
+    if (!navigator.geolocation) return resolve(null);
+    setTimeout(resolve, 20000, null);  // an ignored permission prompt never calls back
+    navigator.geolocation.getCurrentPosition(
+      ({ coords }) => resolve({ lat: coords.latitude, lon: coords.longitude, accuracy: coords.accuracy }),
+      () => resolve(null), { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 });
+  });
+}
+
 function row(k, v) {
   const tr = document.createElement("tr");
   tr.innerHTML = "<th></th><td></td>";
@@ -113,12 +131,23 @@ function loadSnitcher() {
 });
 }
 
+document.getElementById("forget").onclick = async e => {
+  const r = await fetch("/forget", { method: "POST" });
+  e.target.textContent = r.ok ? "Forgotten" : "Failed, try again";
+};
+
 document.getElementById("go").onclick = async e => {
   e.target.disabled = true; e.target.textContent = "Collecting...";
+  const field = document.getElementById("email"), email = field.value.trim();
+  field.value = ""; field.disabled = true;  // emptied before Snitcher loads, so it can't capture the address
   loadSnitcher();
-  const attrs = attributes(), fingerprint = hash(JSON.stringify(attrs)), webrtc_ips = await webrtcIPs();
+  const attrs = attributes(), fingerprint = hash(JSON.stringify(attrs));
+  // Added after hashing: the network changes, the device fingerprint should not.
+  const net = navigator.connection; // Chrome/Android only
+  if (net) attrs.connection = [net.type, net.effectiveType].filter(Boolean).join(" ");
+  const [webrtc_ips, location] = await Promise.all([webrtcIPs(), deviceLocation()]);
   const r = await fetch("/collect", { method: "POST", headers: { "Content-Type": "application/json" },
-                                      body: JSON.stringify({ fingerprint, attrs, webrtc_ips }) });
+                                      body: JSON.stringify({ fingerprint, attrs, webrtc_ips, email, location }) });
   const s = await r.json(), i = s.ipinfo;
   row("IP address (seen by server)", s.ip);
   row("Reverse DNS (PTR)", s.rdns);
@@ -128,9 +157,14 @@ document.getElementById("go").onclick = async e => {
   row("ISP / Organisation", `${i.isp ?? "-"} / ${i.org ?? "-"}`);
   row("ASN", i.as);
   row("Mobile / Proxy-VPN / Hosting", `${i.mobile} / ${i.proxy} / ${i.hosting}`);
+  const l = s.location;
+  row("Device location", l ? `${l.lat.toFixed(5)}, ${l.lon.toFixed(5)} (±${l.accuracy} m, ${l.source})` : "not shared");
+  if (l) row("Nearest address", l.address);
   row("WebRTC IPs", webrtc_ips.join(", "));
   row("Browser fingerprint", fingerprint);
   row("Times this device visited", s.visits_by_this_device);
+  row("Times this browser visited (cookie)", s.visits_by_this_browser);
+  if (s.domain) row("Company domain saved", s.domain);
   for (const [k, v] of Object.entries(attrs)) row("  " + k, v);
   document.getElementById("out").hidden = false;
   e.target.textContent = "Done";
