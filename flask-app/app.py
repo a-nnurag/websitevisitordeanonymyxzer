@@ -3,6 +3,7 @@
 Shows what a website can learn about a visitor (with consent):
   server side : IP address, reverse DNS (PTR), IP -> ISP/ASN/location, HTTP headers
   client side : browser fingerprint, WebRTC ICE candidates (VPN leak test)
+  combined    : which company the visit may come from, with a confidence and a reason (evidence.py)
 Run:  python app.py   then open http://localhost:5000
 """
 import csv
@@ -15,21 +16,28 @@ import re
 import secrets
 import socket
 import sqlite3
+import time
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import TimeoutError as LookupTimeout
 from datetime import datetime, timedelta
 from pathlib import Path
 
 from flask import Flask, Response, abort, jsonify, render_template, request
-from werkzeug.middleware.proxy_fix import ProxyFix
 
 import companies
+import evidence
+import fingerprint
+import links
+import prefix2org
+import rdap
 
 DB = Path(__file__).with_name("visits.db")
 OFFICES = Path(__file__).with_name("offices.csv")  # optional, hand-written: name,lat,lon
 COOKIE, COOKIE_AGE = "vid", 90 * 24 * 3600  # first-party visitor ID, set only after consent
+RATE_LIMIT = 30  # /collect posts per minute per IP, same as the Node app
+POOL = ThreadPoolExecutor(8)  # lookups for one visit run side by side
 app = Flask(__name__)
-if os.environ.get("BEHIND_PROXY"):  # set on Render: trust one proxy hop so remote_addr is the real visitor IP
-    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1)
 
 
 def db():
@@ -39,7 +47,7 @@ def db():
         id INTEGER PRIMARY KEY, time TEXT, ip TEXT, rdns TEXT, ipinfo TEXT,
         user_agent TEXT, accept_language TEXT, fingerprint TEXT, attrs TEXT, webrtc_ips TEXT)""")
     have = [c[1] for c in con.execute("PRAGMA table_info(visits)")]
-    for column in ("domain", "location", "visitor_id"):  # databases made before these features
+    for column in ("domain", "location", "visitor_id", "link_domain", "rdns_ok", "rdap", "prefix2org", "fp_match"):  # databases made before these features
         if column not in have:
             con.execute(f"ALTER TABLE visits ADD COLUMN {column} TEXT")
     return con
@@ -51,6 +59,19 @@ def reverse_dns(ip):
         return socket.gethostbyaddr(ip)[0]
     except OSError:
         return None
+
+
+def forward_confirmed(host, ip):
+    """Anyone can point their IP's PTR record at someone else's name; only the name's owner can point it back."""
+    try:
+        return ipaddress.ip_address(ip) in {ipaddress.ip_address(a[4][0].split("%")[0]) for a in socket.getaddrinfo(host, None)}
+    except (OSError, ValueError, UnicodeError):
+        return False
+
+
+def confirmed_reverse_dns(ip):
+    host = reverse_dns(ip)
+    return host, bool(host) and forward_confirmed(host, ip)
 
 
 def ip_info(ip):
@@ -110,9 +131,24 @@ def nearby_office(loc):
                 return office["name"]
 
 
+def parse_ip(text):
+    try:
+        ip = ipaddress.ip_address(text.strip())
+    except ValueError:
+        return None
+    return getattr(ip, "ipv4_mapped", None) or ip
+
+
 def client_ip():
-    """Direct peer IP, or the real visitor when the request comes through the local ngrok tunnel."""
+    """Direct peer IP, or the real visitor when the request comes through Render or the local ngrok tunnel."""
     ip = request.remote_addr
+    if os.environ.get("BEHIND_PROXY"):
+        # Render has several hops (its edge plus internal 10.x proxies), so counting hops can land on a private address.
+        # Prefer the edge's own header, then the rightmost public X-Forwarded-For entry (visitors can add fake ones on
+        # the left). Only safe where the edge sets these headers: never set BEHIND_PROXY on a directly exposed server.
+        h = request.headers
+        hops = [h.get("CF-Connecting-IP", ""), h.get("True-Client-IP", ""), *reversed(h.get("X-Forwarded-For", "").split(","))]
+        return next((str(a) for a in map(parse_ip, hops) if a and a.is_global), ip)
     fwd = request.headers.get("X-Forwarded-For")
     if fwd and ipaddress.ip_address(ip).is_loopback:  # only trust the header from our own tunnel
         try:
@@ -120,6 +156,19 @@ def client_ip():
         except ValueError:
             pass
     return ip
+
+
+hits = {}  # ip -> posts in the current minute
+
+
+def rate_limited(ip):
+    # shortcut: per-process fixed window, fine for one gunicorn worker; use a shared store to scale out
+    minute = int(time.monotonic() // 60)
+    if hits.get("minute") != minute:
+        hits.clear()
+        hits["minute"] = minute
+    hits[ip] = hits.get(ip, 0) + 1
+    return hits[ip] > RATE_LIMIT
 
 
 def visitor_cookie():
@@ -140,32 +189,71 @@ def locate():
 
 @app.post("/collect")
 def collect():
+    ip = client_ip()
+    if rate_limited(ip):  # before the lookups, which are slow and use other people's free services
+        abort(429)
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
         abort(400)
-    ip = client_ip()
-    webrtc_ips = [str(x)[:100] for x in data.get("webrtc_ips", [])][:20]
+    webrtc_ips = data.get("webrtc_ips")
+    webrtc_ips = [str(x)[:100] for x in webrtc_ips[:20]] if isinstance(webrtc_ips, list) else []
     email = str(data.get("email", ""))[:254]
     domain = companies.domain_of(email) if "@" in email else None  # only the company domain is kept, never the address
     attrs = data.get("attrs")
     attrs_json = json.dumps(attrs) if isinstance(attrs, dict) else "{}"
     if len(attrs_json) > 5000:  # cutting the text would store broken JSON and crash the dashboard
         attrs_json = "{}"
-    location = device_location(data.get("location"))
-    visitor_id = visitor_cookie() or secrets.token_urlsafe(16)
-    row = (datetime.now().isoformat(timespec="seconds"), ip, reverse_dns(ip), json.dumps(ip_info(ip)),
-           request.headers.get("User-Agent", "")[:500], request.headers.get("Accept-Language", "")[:200],
-           str(data.get("fingerprint", ""))[:64], attrs_json, json.dumps(webrtc_ips), domain, json.dumps(location), visitor_id)
+    jobs = [(POOL.submit(confirmed_reverse_dns, ip), (None, False)), (POOL.submit(ip_info, ip), {"error": "lookup timed out"}),
+            (POOL.submit(device_location, data.get("location")), None)]
+    lookups, deadline = [], time.monotonic() + 9  # a slow DNS server must not hold the page (or the only worker) up
+    for job, missing in jobs:
+        try:
+            lookups.append(job.result(timeout=max(0, deadline - time.monotonic())))
+        except LookupTimeout:
+            lookups.append(missing)
+    location = lookups[2]
+    link_domain = links.check(data.get("link"), os.environ.get("LINK_SECRET"))
+    (rdns, rdns_ok), info = lookups[0], lookups[1]
+    returning = visitor_cookie()
+    visitor_id = returning or secrets.token_urlsafe(16)
+    visit = {"time": datetime.now().isoformat(timespec="seconds"), "ip": ip, "rdns": rdns, "rdns_ok": int(rdns_ok),
+             "ipinfo": info, "user_agent": request.headers.get("User-Agent", "")[:500],
+             "accept_language": request.headers.get("Accept-Language", "")[:200],
+             "fingerprint": str(data.get("fingerprint") or "")[:64], "attrs": json.loads(attrs_json), "webrtc_ips": webrtc_ips,
+             "domain": domain, "location": location, "visitor_id": visitor_id, "link_domain": link_domain,
+             "rdap": None, "prefix2org": None, "fp_match": None}
+    if not shared_network(info) and _is_public(public_ip(visit)):
+        visit["prefix2org"] = prefix2org.lookup(public_ip(visit))
+        with db() as con:
+            visit["rdap"] = rdap.lookup(con, public_ip(visit)) or None
     with db() as con:
-        con.execute("INSERT INTO visits (time, ip, rdns, ipinfo, user_agent, accept_language, fingerprint, attrs, webrtc_ips, domain, location, visitor_id)"
-                    " VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", row)
-        seen = con.execute("SELECT COUNT(*) FROM visits WHERE fingerprint = ?", (row[6],)).fetchone()[0]
-        by_browser = con.execute("SELECT COUNT(*) FROM visits WHERE visitor_id = ?", (visitor_id,)).fetchone()[0]
-    response = jsonify(ip=ip, rdns=row[2], ipinfo=json.loads(row[3]), visits_by_this_device=seen,
-                       visits_by_this_browser=by_browser, domain=domain, location=location)
+        if not returning:
+            visit["fp_match"] = earlier_browser(con, visit["attrs"])
+        stored = {k: json.dumps(x) if isinstance(x, (dict, list)) else x for k, x in visit.items()}
+        con.execute(f"INSERT INTO visits ({', '.join(stored)}) VALUES ({', '.join('?' * len(stored))})", tuple(stored.values()))
+        seen = con.execute("SELECT COUNT(*) FROM visits WHERE fingerprint = ?", (visit["fingerprint"],)).fetchone()[0] if visit["fingerprint"] else 1
+        mine = [unpack(r) for r in con.execute("SELECT * FROM visits WHERE visitor_id = ?", (visitor_id,))]
+    # Built from this browser's own visits only: telling someone what others on their network typed would leak it.
+    context = company_context(mine)
+    context["learned"] = {}
+    guess = evidence.decide(company_clues(visit, context))
+    response = jsonify(ip=ip, rdns=rdns, ipinfo=info, visits_by_this_device=seen, visits_by_this_browser=len(mine),
+                       domain=domain, location=location, link_domain=link_domain, recognised_without_cookie=bool(visit["fp_match"]),
+                       company={k: guess[k] for k in ("company", "level", "reasons", "conflict")})
     https = request.is_secure or request.headers.get("X-Forwarded-Proto") == "https"  # ngrok ends TLS before us
     response.set_cookie(COOKIE, visitor_id, max_age=COOKIE_AGE, httponly=True, samesite="Lax", secure=https)
     return response
+
+
+def earlier_browser(con, attrs):
+    """No cookie: does this fingerprint fit exactly one earlier browser? Compares each browser's last two, as FP-STALKER does."""
+    cutoff = (datetime.now() - timedelta(days=90)).isoformat(timespec="seconds")
+    known = {}
+    for r in con.execute("SELECT visitor_id, attrs FROM visits WHERE visitor_id IS NOT NULL AND time >= ? ORDER BY id DESC LIMIT 2000", (cutoff,)):
+        if len(known.setdefault(r["visitor_id"], [])) < 2:
+            known[r["visitor_id"]].append(json.loads(r["attrs"]))
+    match = fingerprint.find(attrs, known)
+    return {"visitor_id": match[0], "changes": match[1]} if match else None
 
 
 @app.post("/forget")
@@ -173,7 +261,10 @@ def forget():
     visitor_id = visitor_cookie()
     if visitor_id:
         with db() as con:
+            mine = [unpack(r) for r in con.execute("SELECT * FROM visits WHERE visitor_id = ?", (visitor_id,))]
+            rdap.forget(con, {public_ip(v) for v in mine if _is_public(public_ip(v))})  # cached answers are filed by IP
             con.execute("DELETE FROM visits WHERE visitor_id = ?", (visitor_id,))
+            con.execute("UPDATE visits SET fp_match = NULL WHERE json_extract(fp_match, '$.visitor_id') = ?", (visitor_id,))
     response = Response(status=204)
     response.delete_cookie(COOKIE)
     return response
@@ -196,46 +287,89 @@ def dashboard():
             return Response("Password required", 401, {"WWW-Authenticate": 'Basic realm="dashboard"'})
     elif "X-Forwarded-For" in request.headers or not ipaddress.ip_address(request.remote_addr).is_loopback:
         abort(403)
+    return render_template("dashboard.html", visits=load_visits())
+
+
+def load_visits():
+    """Every stored visit, newest first, with its flags and the combined company answer."""
     with db() as con:
-        rows = con.execute("SELECT * FROM visits ORDER BY id DESC").fetchall()
-        counts = dict(con.execute("SELECT fingerprint, COUNT(*) FROM visits GROUP BY fingerprint").fetchall())
-    ranges = companies.load_ranges()
-    # Learned mappings: public IP -> email domains visitors gave from it. Recent only, because addresses get reassigned.
-    cutoff = (datetime.now() - timedelta(days=30)).isoformat(timespec="seconds")
-    learned = {}
-    for r in rows:
-        info = json.loads(r["ipinfo"])
-        if r["domain"] and r["time"] >= cutoff and not shared_network(info):
-            learned.setdefault(info.get("query") or r["ip"], set()).add(r["domain"])
-    gave, browser_visits = {}, {}  # cookie ID -> domains it ever gave, and how often it came
-    for r in rows:
-        if r["visitor_id"]:
-            browser_visits[r["visitor_id"]] = browser_visits.get(r["visitor_id"], 0) + 1
-            if r["domain"]:
-                gave.setdefault(r["visitor_id"], set()).add(r["domain"])
-    visits = []
-    for r in rows:
-        v = dict(r)
-        v["ipinfo"] = json.loads(v["ipinfo"])
-        v["attrs"] = json.loads(v["attrs"])
-        v["webrtc_ips"] = json.loads(v["webrtc_ips"])
+        rows = [unpack(r) for r in con.execute("SELECT * FROM visits ORDER BY id DESC")]
+    context = company_context(rows)
+    counts, browser_visits = {}, {}
+    for v in rows:
+        counts[v["fingerprint"]] = counts.get(v["fingerprint"], 0) + 1
+        browser_visits[v["visitor_id"]] = browser_visits.get(v["visitor_id"], 0) + 1
+    for v in rows:
         # A public WebRTC IP that differs from the HTTP IP means the real IP leaked past a VPN/proxy.
         known = {v["ip"], v["ipinfo"].get("query")}
         v["leak"] = [x for x in v["webrtc_ips"] if x not in known and _is_public(x)]
-        v["device_visits"] = counts.get(v["fingerprint"], 0)
-        v["browser_visits"] = browser_visits.get(v["visitor_id"], 0)
-        v["known"] = ", ".join(sorted(gave.get(v["visitor_id"], ())))
-        loc = json.loads(v["location"] or "null")
-        v["location"], v["office"] = loc, nearby_office(loc)
-        v["ip_km"] = (km(loc["lat"], loc["lon"], v["ipinfo"]["lat"], v["ipinfo"]["lon"])
-                      if loc and v["ipinfo"].get("lat") is not None and v["ipinfo"].get("lon") is not None else None)
-        public_ip = v["ipinfo"].get("query") or v["ip"]
-        shared = shared_network(v["ipinfo"])
-        v["company"] = None if shared else companies.company_for(public_ip, ranges)
-        names = learned.get(public_ip, set())  # two different domains on one address: it isn't one company's
-        v["learned"] = next(iter(names)) if len(names) == 1 and not shared else None
-        visits.append(v)
-    return render_template("dashboard.html", visits=visits)
+        v["device_visits"] = counts[v["fingerprint"]] if v["fingerprint"] else 1  # no fingerprint: can't be linked
+        v["browser_visits"] = browser_visits[v["visitor_id"]] if v["visitor_id"] else 0
+        loc, info = v["location"], v["ipinfo"]
+        v["office"] = nearby_office(loc)
+        v["ip_km"] = (km(loc["lat"], loc["lon"], info["lat"], info["lon"])
+                      if loc and info.get("lat") is not None and info.get("lon") is not None else None)
+        v["evidence"] = evidence.decide(company_clues(v, context))
+    return rows
+
+
+def unpack(row):
+    v = dict(row)
+    for column, empty in (("ipinfo", "{}"), ("attrs", "{}"), ("webrtc_ips", "[]"), ("location", "null"),
+                          ("rdap", "null"), ("prefix2org", "null"), ("fp_match", "null")):
+        v[column] = json.loads(v[column] or empty)
+    return v
+
+
+def public_ip(v):
+    return v["ipinfo"].get("query") or v["ip"]
+
+
+def company_context(rows):
+    """What other visits teach us. Recent only for IPs, because addresses get reassigned."""
+    cutoff = (datetime.now() - timedelta(days=30)).isoformat(timespec="seconds")
+    learned, gave = {}, {}  # public IP -> email domains given from it; cookie ID -> domains that browser ever showed
+    for v in rows:
+        if v["domain"] and v["time"] >= cutoff and not shared_network(v["ipinfo"]):
+            learned.setdefault(public_ip(v), set()).add(v["domain"])
+        if v["visitor_id"]:
+            for kind, domain in (("email", v["domain"]), ("link", v["link_domain"])):
+                if domain:
+                    gave.setdefault(v["visitor_id"], {}).setdefault(domain, set()).add(kind)
+    return {"learned": learned, "gave": gave, "ranges": companies.load_ranges(), "domains": companies.load_domains()}
+
+
+def company_clues(v, context):
+    """Every clue for one visit, strongest first. See evidence.py for how they are combined."""
+    clues, ip = [], public_ip(v)
+    add = lambda *a: clues.append(evidence.clue(*a))
+    if v["link_domain"]:
+        add(v["link_domain"], "high", "link", f"Came through the link sent to {v['link_domain']} (may be forwarded)")
+    if v["domain"]:
+        add(v["domain"], "high", "email", f"Gave an email at {v['domain']} (unverified)")
+    for domain, kinds in sorted(context["gave"].get(v["visitor_id"], {}).items()):
+        if domain not in (v["domain"], v["link_domain"]):
+            how = "gave" if "email" in kinds else "used the link for"
+            add(domain, "high", "cookie", f"Same browser {how} {domain} on another visit")
+    if shared_network(v["ipinfo"]):
+        return clues  # the address says nothing about an employer
+    host = (v["rdns"] or "").lower().rstrip(".")
+    if v["rdns_ok"]:
+        domain = next((".".join(host.split(".")[i:]) for i in range(host.count(".")) if ".".join(host.split(".")[i:]) in context["domains"]), None)
+        if domain:
+            add(domain, "medium", "rdns", f"Reverse DNS name {host} belongs to {domain}")
+    # RDAP sees blocks too small for Prefix2Org, so it speaks first; they are one kind of evidence (registry records).
+    for found, source in ((v["rdap"], "RDAP"), (v["prefix2org"], "Prefix2Org")):
+        if found and found.get("holder") and not found["operator"]:
+            add(found["holder"], "medium", "registry", f"IP block registered to {found['holder']} ({source})")
+            break
+    names = context["learned"].get(ip, set())
+    if len(names) == 1 and not v["domain"]:  # two different domains on one address: it isn't one company's
+        add(next(iter(names)), "medium", "learned", "Another visitor on this IP gave an email there")
+    domain = companies.company_for(ip, context["ranges"])
+    if domain:
+        add(domain, "low", "dns", "IP is in a range the company publishes in DNS")
+    return clues
 
 
 def _is_public(s):

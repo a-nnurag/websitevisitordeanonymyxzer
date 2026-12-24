@@ -13,6 +13,8 @@
      the ISP/location of your IP, a browser fingerprint and a WebRTC test, and shows you the result.
      It sets a cookie so we recognise this browser for 90 days, and links an email domain you give to your earlier visits.
      Your browser will also ask to share your location; if you allow it, we store it and send it to OpenStreetMap to get the address.
+     We look up who your IP address is registered to in public records and, if the link you followed was made for a company, note which one.
+     If you have no cookie from us, we compare your browser with earlier visits to see whether it can be recognised anyway.
      It also loads Snitcher, a commercial visitor-identification service, so the results can be compared.
      Nothing is collected until you click the button.</p>
   <p><label for="email">Work or college email (optional)</label><br>
@@ -35,6 +37,10 @@
 </main>
 
 <script>
+// A signed link carries ?c=... Take it out of the address bar at once, so Snitcher and bookmarks don't get it. Sent only after consent.
+const linkToken = new URLSearchParams(window.location.search).get("c");
+if (linkToken) history.replaceState(null, "", window.location.pathname);
+
 // cyrb53: small fast string hash (crypto.subtle is unavailable on plain-http LAN addresses).
 function hash(str) {
   let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
@@ -147,7 +153,11 @@ document.getElementById("go").onclick = async e => {
   if (net) attrs.connection = [net.type, net.effectiveType].filter(Boolean).join(" ");
   const [webrtc_ips, location] = await Promise.all([webrtcIPs(), deviceLocation()]);
   const r = await fetch("/collect", { method: "POST", headers: { "Content-Type": "application/json" },
-                                      body: JSON.stringify({ fingerprint, attrs, webrtc_ips, email, location }) });
+                                      body: JSON.stringify({ fingerprint, attrs, webrtc_ips, email, location, link: linkToken }) });
+  if (!r.ok) {
+    e.target.textContent = r.status === 429 ? "Too many tries, wait a minute and reload" : "Something went wrong, reload and try again";
+    return;
+  }
   const s = await r.json(), i = s.ipinfo;
   row("IP address (seen by server)", s.ip);
   row("Reverse DNS (PTR)", s.rdns);
@@ -161,7 +171,11 @@ document.getElementById("go").onclick = async e => {
   row("Device location", l ? `${l.lat.toFixed(5)}, ${l.lon.toFixed(5)} (±${l.accuracy} m, ${l.source})` : "not shared");
   if (l) row("Nearest address", l.address);
   row("WebRTC IPs", webrtc_ips.join(", "));
+  const c = s.company;
+  row("Company guess", c.company ? `${c.company} (${c.level} confidence)` : c.conflict ? "unknown, the clues disagree" : "unknown");
+  for (const reason of c.reasons) row("  because", reason);
   row("Browser fingerprint", fingerprint);
+  if (s.recognised_without_cookie) row("Recognised without a cookie", "possibly: your browser matches an earlier visitor");
   row("Times this device visited", s.visits_by_this_device);
   row("Times this browser visited (cookie)", s.visits_by_this_browser);
   if (s.domain) row("Company domain saved", s.domain);

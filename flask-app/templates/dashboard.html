@@ -10,21 +10,22 @@
   <h1>Visitor dashboard ({{ visits|length }} visits)</h1>
   <table>
     <thead><tr>
-      <th>Time</th><th>IP / reverse DNS</th><th>Location / ISP / ASN</th><th>Device location</th><th>Flags</th>
+      <th>Time</th><th>IP / reverse DNS</th><th>Location / ISP / ASN</th><th>Company</th><th>Device location</th><th>Flags</th>
       <th>WebRTC IPs</th><th>Fingerprint</th><th>Details</th>
     </tr></thead>
     <tbody>
     {% for v in visits %}{% set i = v.ipinfo %}
     <tr>
-      <td>{{ v.time }}</td>
+      <td>{{ v.time }}<br><small>visit {{ v.id }}</small></td>
       <td>{{ v.ip }}<br><small>{{ v.rdns or "no PTR record" }}</small>
           {% if i.note %}<br><small>public: {{ i.query }}</small>{% endif %}</td>
       <td>{% if i.error %}lookup failed: {{ i.error }}{% else %}
           {{ i.city }}, {{ i.regionName }}, {{ i.country }}<br><small>{{ i.isp }} / {{ i.org }}<br>{{ i.as }}</small>{% endif %}
-          {% if v.company %}<br><b>Possible company: {{ v.company }}</b> <small>(DNS)</small>{% endif %}
-          {% if v.domain %}<br><b>Gave an email at {{ v.domain }}</b>
-          {% elif v.known %}<br><b>Same browser gave {{ v.known }}</b> <small>(cookie)</small>
-          {% elif v.learned %}<br><b>Possible company: {{ v.learned }}</b> <small>(learned from this IP)</small>{% endif %}</td>
+          </td>
+      <td>{% set e = v.evidence %}{% if e.company %}<b>{{ "Company" if e.level == "high" else "Possible company" }}: {{ e.company }}</b>
+          <br><small>{{ e.level }} confidence{% for r in e.reasons %}<br>{{ r }}{% endfor %}</small>
+          {% elif e.conflict %}<b>Unknown: the clues disagree</b><small>{% for r in e.reasons %}<br>{{ r }}{% endfor %}</small>
+          {% else %}unknown{% endif %}</td>
       <td>{% set l = v.location %}{% if l %}{{ l.address or "address unknown" }}<br>
           <a href="https://www.openstreetmap.org/?mlat={{ l.lat }}&mlon={{ l.lon }}#map=16/{{ l.lat }}/{{ l.lon }}">{{ "%.5f, %.5f"|format(l.lat, l.lon) }}</a>
           <br><small>±{{ l.accuracy }} m, {{ l.source }}{% if v.ip_km is not none %}<br>{{ "%.1f"|format(v.ip_km) }} km from the IP guess{% endif %}</small>
@@ -32,9 +33,12 @@
       <td>{% if i.mobile %}mobile {% endif %}{% if i.proxy %}<span class="leak">VPN/proxy</span> {% endif %}{% if i.hosting %}datacenter{% endif %}</td>
       <td>{{ v.webrtc_ips|join(", ") }}
           {% if v.leak %}<br><span class="leak">Extra public IP via WebRTC: {{ v.leak|join(", ") }}</span><br><small>(a real-IP leak if this visitor uses a VPN)</small>{% endif %}</td>
-      <td><code>{{ v.fingerprint }}</code><br><small>{{ v.device_visits }} visit(s) from this device{% if v.visitor_id %}<br>cookie {{ v.visitor_id[:8] }}: {{ v.browser_visits }} visit(s) from this browser{% endif %}</small></td>
+      <td><code>{{ v.fingerprint }}</code><br><small>{{ v.device_visits }} visit(s) from this device{% if v.visitor_id %}<br>cookie {{ v.visitor_id[:8] }}: {{ v.browser_visits }} visit(s) from this browser{% endif %}
+          {% if v.fp_match %}<br>no cookie; possibly the same browser as {{ v.fp_match.visitor_id[:8] }}{% if v.fp_match.changes %} after one change{% endif %}{% endif %}</small></td>
       <td><details><summary>show</summary>
         <table>
+          {% if v.rdap %}<tr><th>IP block (RDAP)</th><td>{{ v.rdap.holder or "holder not kept" }}<br>{{ v.rdap.start }} to {{ v.rdap.end }}, {{ v.rdap.type }}{% if v.rdap.operator and v.rdap.holder %}<br>network operator, not an employer{% endif %}</td></tr>{% endif %}
+          {% if v.prefix2org %}<tr><th>IP block (Prefix2Org)</th><td>{{ v.prefix2org.holder }}<br>{{ v.prefix2org.prefix }}, owner {{ v.prefix2org.owner }}</td></tr>{% endif %}
           <tr><th>User-Agent</th><td>{{ v.user_agent }}</td></tr>
           <tr><th>Accept-Language</th><td>{{ v.accept_language }}</td></tr>
           {% for k, val in v.attrs.items() %}<tr><th>{{ k }}</th><td>{{ val }}</td></tr>{% endfor %}
@@ -42,7 +46,7 @@
       </details></td>
     </tr>
     {% else %}
-    <tr><td colspan="8">No visits yet. Open <a href="/">the home page</a> and click the button.</td></tr>
+    <tr><td colspan="9">No visits yet. Open <a href="/">the home page</a> and click the button.</td></tr>
     {% endfor %}
     </tbody>
   </table>

@@ -90,6 +90,10 @@ def load_ranges():
     return json.loads(RANGES.read_text(encoding="utf-8")) if RANGES.exists() else {}
 
 
+def load_domains():
+    return set(LIST.read_text(encoding="utf-8").split()) if LIST.exists() else set()
+
+
 def main(csv_paths):
     old = LIST.read_text(encoding="utf-8").split() if LIST.exists() else []
     domains = {domain_of(x) for x in old} - {None}

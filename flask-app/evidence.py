@@ -1,0 +1,87 @@
+"""Combine every clue about a visitor's company into one answer with a confidence and a reason.
+
+Each check produces clue(company, level, reason). The strongest level wins; if clues at that level name different
+companies the answer is unknown. The levels are starting guesses: measure them with evaluate.py.
+"""
+import re
+
+LEVELS = {"high": 3, "medium": 2, "low": 1}
+
+LEGAL = set("ltd limited pvt private llp llc inc incorporated corp corporation co company plc gmbh ag sa bv pte pty "
+            "opc the and of".split())
+COMMON = set("technologies technology tech solutions services service systems software group global international "
+             "india indian enterprises holdings".split())
+# Holders whose name says "network operator" or "cloud", so nothing about who the visitor works for.
+OPERATOR_WORDS = set("telecom telecommunication telecommunications teleservices broadband internet isp fibernet fiber fibre "
+                     "cable cablenet cablevision wireless cellular mobile communications communication infocomm infotel "
+                     "netcom datacom hosting cloud datacenter datacentre vpn vps colocation airtel bharti jio bsnl mtnl "
+                     "vodafone hathway excitel tikona railtel sify gtpl netplus asianet comcast verizon amazon aws "
+                     "digitalocean cloudflare akamai linode ovh hetzner".split())
+OPERATOR_PHRASES = ("bharat sanchar", "mahanagar telephone", "atria convergence", "den networks", "tata play",
+                    "shyam spectra", "data center", "data centre", "private customer", "asia pacific network information",
+                    "indian registry for internet", "national internet exchange", "internet assigned numbers",
+                    "early registration", "not allocated", "reserved")
+ORG_WORDS = LEGAL - {"the", "and", "of", "co", "sa", "ag"} | COMMON | set(
+    "university college institute school academy hospital bank ministry government department council municipal "
+    "corporation foundation trust society association labs laboratories industries motors pharma insurance consultancy "
+    "consulting studio media press hotel airport railway railways authority board office".split())
+
+
+def words(name):
+    return re.sub(r"[^a-z0-9]+", " ", (name or "").lower()).split()
+
+
+def base_name(name):
+    """'ACME Technologies (India) Pvt. Ltd.' and 'acme.com' -> 'acme'. Common words stay when they come first."""
+    if name and " " not in name.strip() and re.fullmatch(r"([a-z0-9-]+\.)+[a-z][a-z0-9-]+", name.strip().lower()):
+        parts = name.strip().lower().split(".")
+        # acme.co.in -> acme; shortcut: small list of second-level suffixes instead of the full public suffix list
+        if len(parts) > 2 and parts[-2] in {"co", "com", "ac", "org", "net", "gov", "edu", "nic", "res"}:
+            return parts[-3].replace("-", "")
+        return parts[-2].replace("-", "")
+    w = words(name)
+    return "".join(x for i, x in enumerate(w) if i == 0 or x not in LEGAL | COMMON)
+
+
+def initials(name):
+    return "".join(x[0] for x in words(name) if x not in LEGAL)
+
+
+def same_company(a, b):
+    """Good enough to see whether two clues agree. A shared name alone never creates a match (see Prefix2Org, section 5)."""
+    x, y = base_name(a), base_name(b)
+    if not x or not y:
+        return False
+    return x == y or (len(x) >= 3 and x == initials(b)) or (len(y) >= 3 and y == initials(a))
+
+
+def is_operator(name):
+    """ISP, cloud, registry or placeholder: not an employer."""
+    w = words(name)
+    text = " ".join(w)
+    return not w or bool(OPERATOR_WORDS & set(w)) or any(p in text for p in OPERATOR_PHRASES)
+
+
+def looks_like_org(name):
+    return bool(ORG_WORDS & set(words(name)))
+
+
+def clue(company, level, kind, reason):
+    return {"company": company, "level": level, "kind": kind, "reason": reason}
+
+
+def decide(clues):
+    """-> {company, level, reasons, conflict, clues}; company is None when nothing is known or the best clues disagree."""
+    out = {"company": None, "level": None, "reasons": [], "conflict": False, "clues": clues}
+    if not clues:
+        return out
+    top = max(LEVELS[c["level"]] for c in clues)
+    best = [c for c in clues if LEVELS[c["level"]] == top]
+    first = best[0]
+    if any(not same_company(first["company"], c["company"]) for c in best[1:]):
+        out["conflict"] = True
+        out["reasons"] = [c["reason"] for c in best]
+        return out
+    agree = [c for c in clues if same_company(first["company"], c["company"])]
+    out.update(company=first["company"], level=first["level"], reasons=[c["reason"] for c in agree])
+    return out

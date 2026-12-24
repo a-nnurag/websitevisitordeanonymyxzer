@@ -7,6 +7,8 @@ import companies
 
 app.DB = Path(tempfile.mkdtemp()) / "test.db"
 app.reverse_dns = lambda ip: "host.example"
+app.rdap.fetch = lambda ip: None
+app.forward_confirmed = lambda host, ip: False
 app.ip_info = lambda ip: {"query": "203.0.113.5", "city": "Lucknow", "isp": "TestISP"}
 c = app.app.test_client()
 
@@ -104,5 +106,35 @@ assert me.post("/forget").status_code == 204
 assert "delta.in" not in me.get("/dashboard").get_data(as_text=True)
 with app.db() as con:
     assert con.execute("SELECT COUNT(*) FROM visits").fetchone()[0] == 2  # only my rows were deleted
+
+# visitor IP behind Render's proxies
+import os
+app.hits.clear()
+app.DB = tmp / "proxy.db"
+os.environ["BEHIND_PROXY"] = "1"
+def seen_ip(**headers):
+    return c.post("/collect", json=body, headers={k.replace("_", "-"): v for k, v in headers.items()},
+                  environ_base={"REMOTE_ADDR": "10.0.0.7"}).json["ip"]
+assert seen_ip(X_Forwarded_For="49.36.1.2, 10.1.1.1, 10.2.2.2") == "49.36.1.2"  # internal hops are skipped
+assert seen_ip(X_Forwarded_For="8.8.8.8, 49.36.1.2, 10.1.1.1") == "49.36.1.2"  # a faked entry on the left loses
+assert seen_ip(CF_Connecting_IP="49.36.1.2", X_Forwarded_For="8.8.8.8, 1.1.1.1") == "49.36.1.2"
+assert seen_ip(X_Forwarded_For="junk, ") == "10.0.0.7" and seen_ip() == "10.0.0.7"
+del os.environ["BEHIND_PROXY"]
+
+# blank fingerprints are not the same device, and null fields don't crash
+app.DB = tmp / "blank.db"
+for blank in ("", None):
+    r = c.post("/collect", json={"fingerprint": blank, "webrtc_ips": None})
+    assert r.status_code == 200 and r.json["visits_by_this_device"] == 1
+assert "2 visit(s) from this device" not in c.get("/dashboard").get_data(as_text=True)
+
+# rate limit, per IP
+app.hits.clear()
+app.time.monotonic = lambda: 1000.0  # freeze the clock so the minute can't roll over mid-test
+codes = [c.post("/collect", json=body).status_code for _ in range(31)]
+assert codes == [200] * 30 + [429]
+assert c.post("/collect", json=body, environ_base={"REMOTE_ADDR": "192.168.1.20"}).status_code == 200
+app.time.monotonic = lambda: 1060.0
+assert c.post("/collect", json=body).status_code == 200  # next minute
 
 print("all tests passed")

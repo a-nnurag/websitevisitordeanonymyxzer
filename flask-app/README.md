@@ -11,22 +11,48 @@ python app.py
 
 - Visitor page: http://localhost:5000 (classmates on the same Wi-Fi use `http://<your-LAN-IP>:5000`. Find your IP with `ipconfig`. You may need to allow Python through Windows Firewall.)
 - Dashboard: http://localhost:5000/dashboard (only opens on the computer running the server, because the data is personal)
-- Tests: `python test_app.py`
+- Tests: `python test_app.py` and `python test_company.py` (no network needed; the Prefix2Org build test also needs `pip install pyarrow`)
 - Location demo: http://localhost:5000/locate compares the IP-based guess with the browser's GPS/Wi-Fi fix and reverse-geocodes the best fix into a street address via OpenStreetMap Nominatim (button click plus browser permission prompt). It needs HTTPS, so test on a phone through ngrok.
 - ngrok (HTTPS link for phones): run `python app.py`, then in a second terminal `ngrok http 5000` and open the `https://....ngrok-free.app` URL, for example `/locate`. One-time setup: `ngrok config add-authtoken <token>` from dashboard.ngrok.com. Real visitor IPs are read from `X-Forwarded-For`, and `/dashboard` stays blocked for tunnelled requests, so open it on the laptop at `http://localhost:5000/dashboard`.
-- Render: `render.yaml` sets the build (`pip install -r requirements.txt`), start command (`gunicorn app:app --bind 0.0.0.0:$PORT`) and `BEHIND_PROXY=1`, which makes `app.py` trust Render's proxy so the logged IP is the real visitor's. Set `DASHBOARD_PASSWORD` in the Render dashboard (Environment tab) and open `/dashboard` over HTTPS: the browser asks for a login (any username, that password). Without the variable `/dashboard` is blocked for everyone except the server's own machine. The disk is ephemeral, so `visits.db` resets on every deploy or restart.
+- Render: `render.yaml` sets the build (installs packages, then runs `companies.py` so company matching works), start command (`gunicorn app:app --bind 0.0.0.0:$PORT`) and `BEHIND_PROXY=1`, which makes `app.py` read the visitor's IP from the headers Render's edge sets (never set it on a server exposed directly, where visitors could fake them). `/collect` accepts 30 posts per minute per IP. Set `DASHBOARD_PASSWORD` in the Render dashboard (Environment tab) and open `/dashboard` over HTTPS: the browser asks for a login (any username, that password). Without the variable `/dashboard` is blocked for everyone except the server's own machine. The disk is ephemeral, so `visits.db` resets on every deploy or restart.
+
+## Which company is the visitor from?
+
+Every check gives a clue: a company, a confidence and a reason. `evidence.py` picks the strongest one. If the strongest clues name different companies, the dashboard says "Unknown: the clues disagree".
+
+| Clue | Confidence | Code | Weak point |
+|---|---|---|---|
+| Signed link | high | `links.py` | The link can be forwarded |
+| Email typed on the page | high | `app.py` | Not verified, anyone can type any domain |
+| Same browser gave an email or used a link before | high | `vid` cookie | Shared computers |
+| Reverse DNS name in `companies.txt` that also points back to the IP | medium | `app.py` | Few companies set one |
+| Registered holder of the IP block | medium | `rdap.py`, `prefix2org.py` | Registry records can be old; small offices often appear under their ISP |
+| Someone else gave an email from this IP | medium | `app.py` | Shared offices |
+| IP in a range published in DNS | low | `companies.py` | Often a mail server |
+
+VPN, cloud and mobile addresses only use the first three. ISP, cloud and registry names are never shown as a company (`OPERATOR_WORDS` in `evidence.py`; add any ISP it misses).
+
+**RDAP** (`py rdap.py 49.36.0.1` to try one address) asks the regional registry for the smallest registered block around the IP. Answers also contain staff names, emails and phone numbers; these are never stored. A small block with no organisation word in its name may be one person's home line, so that name is dropped too. Answers are cached for 30 days. An ISP's answer is cached for that one IP only, because its block can contain smaller customer blocks.
+
+**Signed links:** run `py links.py --new-secret` once and set the result as `LINK_SECRET` on the server and on your computer (PowerShell: `$env:LINK_SECRET = "..."`). Then `py links.py acme.com --base https://your-site/ --days 30` prints a link for that company. Changing or extending it breaks the signature. The page removes the code from the address bar and sends it only after consent.
+
+**Prefix2Org** (optional, works offline): steps are at the top of `prefix2org.py`. `prefix2org.db` is not in git, so on Render it is simply skipped unless you put the file there and set `PREFIX2ORG_DB`.
+
+**Fingerprint without a cookie** (`fingerprint.py`): a visitor with no cookie is compared with earlier browsers using the FP-STALKER rules (at most one small change). The dashboard says "possibly the same browser" and never merges the visits, because identical phones can look the same.
+
+**Is it right?** Collect visits from people whose company you know, write `truth.csv` and run `py evaluate.py`. It prints coverage and precision for each clue. The format is at the top of `evaluate.py`.
 
 ## Company matching (DNS)
 
-`py companies.py` builds `companies.txt` (YC's 2026 Indian startups plus any domains you add by hand) and looks up the address ranges each domain publishes (`vpn.`/`mail.`/`remote.`/`gateway.` and its SPF record). The dashboard then shows "Possible company" for visitors inside one of those ranges. To import MCA data from data.gov.in or another dataset: `py companies.py file.csv` (it needs a website, domain or email column). Expect few matches: most small companies use hosted mail.
+`py companies.py` builds `companies.txt` (YC's 2026 Indian startups plus any domains you add by hand) and looks up the address ranges each domain publishes (`vpn.`/`mail.`/`remote.`/`gateway.` and its SPF record). A visitor inside one of those ranges gets a low-confidence company clue. To import MCA data from data.gov.in or another dataset: `py companies.py file.csv` (it needs a website, domain or email column). Expect few matches: most small companies use hosted mail.
 
 ## Learned mappings
 
-The home page has an optional work/college email field. Only the domain is stored (never the address; Gmail and other free providers are ignored). For 30 days the dashboard shows that domain as "Possible company" on other visits from the same public IP, unless the IP is mobile, VPN or datacentre, or two different domains have been seen on it. The address is not verified, so anyone can type any domain.
+The home page has an optional work/college email field. Only the domain is stored (never the address; Gmail and other free providers are ignored). For 30 days that domain is a medium-confidence clue on other visits from the same public IP, unless the IP is mobile, VPN or datacentre, or two different domains have been seen on it. The address is not verified, so anyone can type any domain.
 
 ## Cookie
 
-After consent, `/collect` sets `vid`, a random ID (`HttpOnly`, `SameSite=Lax`, `Secure` on HTTPS, 90 days). The dashboard counts visits per browser and links an email domain given on one visit to that browser's other visits. **Forget me** on the home page deletes the cookie and those visits.
+After consent, `/collect` sets `vid`, a random ID (`HttpOnly`, `SameSite=Lax`, `Secure` on HTTPS, 90 days). The dashboard counts visits per browser and links an email domain or signed link from one visit to that browser's other visits. **Forget me** on the home page deletes the cookie, those visits and the cached registry answers for their IPs. Visits made under an older, already deleted cookie can't be found this way.
 
 ## Device location and nearby devices
 
@@ -41,6 +67,8 @@ If the visitor allows the browser prompt, the home page stores their GPS/Wi-Fi/c
 | IP address of the visitor | `request.remote_addr` in `app.py` | IP, TCP connection, NAT (on LAN you see private 192.168.x.x addresses) |
 | Reverse DNS | `reverse_dns()`, a PTR lookup in `in-addr.arpa` | DNS record types |
 | IP → ISP / ASN / location / VPN flag | `ip_info()`, using the free ip-api.com service | RIRs (APNIC), ASNs, BGP, IP geolocation |
+| IP → registered holder | `rdap.py`, `prefix2org.py` | RDAP/WHOIS, IP allocation, longest prefix match |
+| Signed link | `links.py` | URL parameters, HMAC |
 | HTTP headers | User-Agent, Accept-Language | HTTP request structure |
 | Browser fingerprint | canvas, WebGL GPU, fonts, screen, timezone → hash | Client-side identification without cookies |
 | WebRTC leak test | ICE candidates via a STUN server | UDP, STUN/ICE, NAT traversal, VPN bypass |

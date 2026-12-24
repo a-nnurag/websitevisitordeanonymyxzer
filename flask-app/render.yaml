@@ -2,10 +2,13 @@ services:
   - type: web
     name: visitor-dashboard
     runtime: python
-    buildCommand: pip install -r requirements.txt
+    # companies.py creates company_ranges.json (not in git); a failed lookup must not block the deploy
+    buildCommand: pip install -r requirements.txt && (python companies.py || echo "company ranges not built")
     startCommand: gunicorn app:app --bind 0.0.0.0:$PORT
     envVars:
       - key: BEHIND_PROXY
         value: "1"
+      - key: LINK_SECRET
+        sync: false # py links.py --new-secret; the same value is needed where you make the links
       - key: DASHBOARD_PASSWORD
         sync: false # you type the value in the Render dashboard, so it never lands in git

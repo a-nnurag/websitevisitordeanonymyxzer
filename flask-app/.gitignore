@@ -1,5 +1,9 @@
 visits.db
 offices.csv
 company_ranges.json
+prefix2org.db
+prefix2org.db.tmp
+*.parquet
+truth.csv
 __pycache__/
 .env

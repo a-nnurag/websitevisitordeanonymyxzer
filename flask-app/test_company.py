@@ -1,0 +1,252 @@
+"""Run: python test_company.py  (no network needed). Tests for the company evidence modules and how app.py uses them."""
+import io
+import json
+import os
+import sqlite3
+import tempfile
+import urllib.error
+from pathlib import Path
+
+import app
+import companies
+import evaluate
+import evidence
+import fingerprint
+import links
+import prefix2org
+import rdap
+
+tmp = Path(tempfile.mkdtemp())
+
+# ---- evidence
+assert evidence.base_name("ACME Technologies (India) Pvt. Ltd.") == evidence.base_name("www.acme.co.in".removeprefix("www.")) == "acme"
+assert evidence.same_company("tcs.com", "Tata Consultancy Services Limited")
+assert not evidence.same_company("acme.com", "Apex Ltd") and not evidence.same_company("", "")
+assert evidence.is_operator("Bharti Airtel Ltd., Telemedia Services") and evidence.is_operator("Reliance Jio Infocomm Limited")
+assert evidence.is_operator("Bharat Sanchar Nigam Ltd") and evidence.is_operator("") and evidence.is_operator("Private Customer")
+assert not evidence.is_operator("Infosys Limited") and not evidence.is_operator("Indian Institute of Technology Kanpur")
+C = lambda company, level: evidence.clue(company, level, "x", f"{level} {company}")
+assert evidence.decide([])["company"] is None and not evidence.decide([])["conflict"]
+d = evidence.decide([C("beta.in", "high"), C("Acme Ltd", "medium"), C("Beta Pvt Ltd", "low")])
+assert d["company"] == "beta.in" and d["level"] == "high" and d["reasons"] == ["high beta.in", "low Beta Pvt Ltd"]
+d = evidence.decide([C("beta.in", "medium"), C("Acme Ltd", "medium")])
+assert d["company"] is None and d["conflict"]
+
+# ---- links
+SECRET, now = "s" * 32, 1_800_000_000
+token = links.make("https://www.Acme.com/x", 30, SECRET, now)
+assert links.check(token, SECRET, now) == "acme.com"
+assert links.check(token, SECRET, now + 31 * 86400) is None  # expired
+assert links.check(token.replace("acme", "evil"), SECRET, now) is None and links.check(token, "t" * 32, now) is None
+assert links.check(token.replace("_1", "_9", 1), SECRET, now) is None  # a longer expiry breaks the signature
+for bad in (None, 5, "", "a_b_c", "_" * 2, "x" * 999, "\u0967_\u0967_\u0967", ["a"]):
+    assert links.check(bad, SECRET, now) is None, bad
+assert links.check(token, None, now) is None and links.check(token, "", now) is None
+for args in (("gmail.com", 30, SECRET), ("acme.com", 30, "short"), ("acme.com", 30, None)):
+    try:
+        links.make(*args)
+        raise SystemExit(f"accepted {args[:2]}")
+    except ValueError:
+        pass
+
+# ---- fingerprint
+UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{}.0.0.0 Safari/537.36"
+F = {"userAgent": UA.format(140), "platform": "Win32", "languages": "en-IN,en", "timezone": "Asia/Kolkata", "screen": "1920x1080x24 @1",
+     "cpuCores": 8, "memoryGB": 8, "touchPoints": 0, "cookies": True, "doNotTrack": None, "canvas": "abc", "webgl": "Intel | UHD 620", "fonts": "Arial,Calibri"}
+diff = lambda **k: fingerprint.differences(F, {**F, **k})
+assert diff() == 0 and diff(connection="4g") == 0
+assert diff(userAgent=UA.format(141)) == 1 and diff(userAgent=UA.format(139)) is None  # versions only go up
+assert diff(screen="2560x1440x24 @1") == 1 and diff(fonts="Arial,Calibri,Menlo") == 0
+assert diff(userAgent=UA.format(141), screen="2560x1440x24 @1") is None  # two changes
+assert diff(canvas="zzz") is None and diff(cpuCores=4) is None and diff(fonts="Arial,Menlo") is None
+assert diff(userAgent=UA.format(140) + " Edg/140.0") is None and diff(languages="hi-IN") is None
+assert fingerprint.browser("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Version/18.0 Mobile Safari/604.1") == ("iPhone", "Safari", (18, 0))
+assert fingerprint.differences({}, {}) is None and fingerprint.differences(F, {**F, "canvas": 5}) is None
+assert fingerprint.find(F, {"a": [F], "b": [{**F, "canvas": "q"}]}) == ("a", 0)
+assert fingerprint.find(F, {"a": [F], "b": [F]}) is None  # two identical phones: don't guess
+assert fingerprint.find({**F, "userAgent": UA.format(141)}, {"a": [F]}) == ("a", 1)
+
+# ---- RDAP parsing: shapes of the APNIC and ARIN answers
+person = {"roles": ["administrative"], "vcardArray": ["vcard", [["version", {}, "text", "4.0"], ["fn", {}, "text", "Priya Sharma"], ["kind", {}, "text", "individual"], ["email", {}, "text", "priya@acme.in"]]]}
+apnic = {"startAddress": "49.36.1.0", "endAddress": "49.36.1.63", "name": "ACME-IN", "type": "ASSIGNED NON-PORTABLE", "country": "IN",
+         "remarks": [{"title": "description", "description": ["Acme Technologies Pvt Ltd", "12 MG Road"]}], "entities": [person]}
+got = rdap.parse(apnic, "49.36.1.5")
+assert got["holder"] == "Acme Technologies Pvt Ltd" and got["size"] == 64 and not got["operator"]
+assert "Priya" not in json.dumps(got) and "MG Road" not in json.dumps(got)  # no staff details, no address
+assert rdap.parse(apnic, "49.36.2.5") is None and rdap.parse({}, "49.36.1.5") is None
+home = {**apnic, "remarks": [{"title": "description", "description": ["Rahul Verma"]}], "name": "RAHUL"}
+assert rdap.parse(home, "49.36.1.5")["holder"] is None and "RAHUL" not in json.dumps(rdap.parse(home, "49.36.1.5")).upper()
+arin = {"startAddress": "63.80.52.0", "endAddress": "63.80.52.255", "type": "REASSIGNMENT", "entities": [
+    {"roles": ["registrant"], "vcardArray": ["vcard", [["fn", {}, "text", "Ceva Inc"], ["kind", {}, "text", "org"]]]}, person]}
+assert rdap.parse(arin, "63.80.52.9")["holder"] == "Ceva Inc"
+maintainer = {**arin, "entities": [{**person, "roles": ["registrant"]}]}
+assert rdap.parse(maintainer, "63.80.52.9")["holder"] is None
+
+# ---- RDAP requests, cache and failures
+real_get = rdap.get_json
+asked = []
+def fake_get(url, timeout=4):
+    asked.append(url)
+    if "iana" in url:
+        return {"services": [[["49.0.0.0/8"], ["http://plain/", "https://rdap.apnic.net/"]], [["63.0.0.0/8"], ["https://rdap.arin.net/registry"]]]}
+    return apnic
+rdap.get_json = fake_get
+assert rdap.server_for("49.36.1.5") == "https://rdap.apnic.net/" and rdap.server_for("63.80.52.9") == "https://rdap.arin.net/registry/"
+assert rdap.server_for("8.8.8.8") == rdap.FALLBACK
+assert rdap.fetch("49.36.1.5")["holder"] == "Acme Technologies Pvt Ltd" and asked[-1] == "https://rdap.apnic.net/ip/49.36.1.5"
+con = sqlite3.connect(":memory:")
+asked.clear()
+rdap.lookup(con, "49.36.1.5"); rdap.lookup(con, "49.36.1.60")
+assert len(asked) == 1  # same office block: one request
+isp = {**apnic, "startAddress": "49.36.0.0", "endAddress": "49.36.255.255", "remarks": [{"title": "description", "description": ["Reliance Jio Infocomm Limited"]}]}
+con = sqlite3.connect(":memory:")
+rdap.get_json = lambda url, timeout=4: isp
+assert rdap.lookup(con, "49.36.9.9")["operator"]
+rdap.get_json = fake_get
+assert rdap.lookup(con, "49.36.1.5")["holder"] == "Acme Technologies Pvt Ltd"  # an ISP's answer must not hide the office inside its block
+rdap.forget(con, ["49.36.1.5"])
+assert con.execute("SELECT COUNT(*) FROM rdap_cache").fetchone()[0] == 1
+def fail(code):
+    def get(url, timeout=4):
+        asked.append(url)
+        raise urllib.error.HTTPError(url, code, "", {}, io.BytesIO())
+    return get
+con = sqlite3.connect(":memory:")
+rdap.get_json = fail(500)
+assert rdap.lookup(con, "49.1.1.1") is None and con.execute("SELECT COUNT(*) FROM rdap_cache").fetchone()[0] == 0  # failures aren't cached
+rdap.get_json = fail(404)
+assert rdap.lookup(con, "49.1.1.1") == {}
+rdap.get_json = fail(429)
+assert rdap.fetch("49.1.1.2") is None
+asked.clear()
+assert rdap.fetch("49.1.1.3") is None and not asked  # told to slow down: stop asking for a minute
+rdap._pause_until = 0
+rdap.get_json = lambda url, timeout=4: ["not", "a", "record"]
+assert rdap.fetch("49.1.1.4") is None or rdap.fetch("49.1.1.4") == {}
+
+# ---- Prefix2Org (needs pyarrow only for building)
+try:
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+except ImportError:
+    print("pyarrow not installed: Prefix2Org build test skipped")
+else:
+    data = [("49.36.0.0/16", "APNIC", "Reliance Jio Infocomm Limited", ["Reliance Jio Infocomm Limited"], "Jio"),
+            ("49.36.1.0/24", "APNIC", "Reliance Jio Infocomm Limited", ["Some Reseller Ltd", "Acme Technologies Pvt Ltd"], "Jio"),
+            ("63.80.52.0/24", "ARIN", "Verizon Business", ["Bandwidth.com Inc.", "Ceva Inc"], "Verizon"),
+            ("2404:e8:100::/40", "APNIC", "Verizon Asia Pte Ltd", [], "Verizon")]
+    names = ["prefix", "RIR", prefix2org.OWNER, prefix2org.CUSTOMERS, prefix2org.GROUP]
+    pq.write_table(pa.table(dict(zip(names, map(list, zip(*data))))), tmp / "p.parquet")
+    assert prefix2org.build(tmp / "p.parquet", tmp / "p.db") == 3
+    hit = prefix2org.lookup("49.36.1.5", tmp / "p.db")
+    assert hit["prefix"] == "49.36.1.0/24" and hit["holder"] == "Acme Technologies Pvt Ltd" and not hit["operator"]
+    assert prefix2org.lookup("49.36.2.5", tmp / "p.db")["operator"] and prefix2org.lookup("8.8.8.8", tmp / "p.db") is None
+    assert prefix2org.lookup("2404:e8:100::1", tmp / "p.db") is None
+    assert prefix2org.build(tmp / "p.parquet", tmp / "a.db", rir="arin") == 1
+    assert prefix2org.build(tmp / "p.parquet", tmp / "v6.db", v6=True) == 1
+    v6 = prefix2org.lookup("2404:e8:100::1", tmp / "v6.db")
+    assert v6["holder"] == "Verizon Asia Pte Ltd" and v6["prefix"] == "2404:e8:100::/40"
+assert prefix2org.lookup("49.36.1.5", tmp / "missing.db") is None
+
+# ---- all of it through the web app
+app.DB = tmp / "app.db"
+app.OFFICES = tmp / "none.csv"
+companies.RANGES, companies.LIST = tmp / "none.json", tmp / "list.txt"
+companies.LIST.write_text("acme.in\nbeta.in\n", encoding="utf-8")
+prefix2org.DB = tmp / "none.db"
+app.RATE_LIMIT = 1000
+app.reverse_dns = lambda ip: None
+app.reverse_geocode = lambda lat, lon: None
+public = {"query": "49.36.1.5"}
+app.ip_info = lambda ip: dict(public)
+rdap.get_json = fake_get
+rdap.fetch_calls = 0
+os.environ["LINK_SECRET"] = SECRET
+new = lambda: app.app.test_client()
+post = lambda client, **k: client.post("/collect", json={"fingerprint": "f", "attrs": {}, "webrtc_ips": [], **k}).json
+page = lambda: new().get("/dashboard").get_data(as_text=True)
+
+r = post(new())
+assert r["company"]["company"] == "Acme Technologies Pvt Ltd" and r["company"]["level"] == "medium", r["company"]
+assert "Possible company: Acme Technologies Pvt Ltd" in page() and "(RDAP)" in page()
+assert "Priya" not in page() and b"Priya" not in app.DB.read_bytes()
+r = post(new(), link=links.make("beta.in", 1, SECRET))
+assert r["link_domain"] == "beta.in" and r["company"]["company"] == "beta.in" and r["company"]["level"] == "high"
+assert "Company: beta.in" in page()
+assert post(new(), link="beta.in_99999999999_" + "0" * 32)["link_domain"] is None
+assert post(new(), link={"x": 1})["link_domain"] is None
+
+# reverse DNS counts only when the name points back
+app.DB, app.rdap.fetch = tmp / "rdns.db", lambda ip: None
+app.reverse_dns = lambda ip: "vpn.acme.in"
+app.forward_confirmed = lambda host, ip: False
+assert post(new())["company"]["company"] is None  # a faked PTR record
+app.forward_confirmed = lambda host, ip: True
+assert post(new())["company"]["company"] == "acme.in"
+app.reverse_dns = lambda ip: "vpn.notacme.in"
+assert post(new())["company"]["company"] is None
+
+# VPN, cloud and mobile addresses are never looked up or used
+app.DB = tmp / "vpn.db"
+calls = []
+app.rdap.fetch = lambda ip: calls.append(ip)
+for flag in ("proxy", "hosting", "mobile"):
+    app.ip_info = lambda ip, flag=flag: {**public, flag: True}
+    assert post(new())["company"]["company"] is None
+assert not calls
+app.ip_info = lambda ip: dict(public)
+
+# what someone else typed is shown on the dashboard, never to another visitor
+app.DB = tmp / "leak.db"
+app.reverse_dns = lambda ip: None
+post(new(), email="a@beta.in")
+r = post(new())
+assert r["company"]["company"] is None and "beta.in" not in json.dumps(r)
+assert "Possible company: beta.in" in page()
+
+# no cookie: recognised by fingerprint, shown as "possibly", and gone after Forget me
+app.DB = tmp / "fp.db"
+me = new()
+first = post(me, attrs=F)
+assert not first["recognised_without_cookie"] and not post(me, attrs=F)["recognised_without_cookie"]  # the cookie is enough
+again = post(new(), attrs={**F, "userAgent": UA.format(141)})
+assert again["recognised_without_cookie"] and again["visits_by_this_browser"] == 1  # recognised, not merged
+assert "possibly the same browser as" in page() and "after one change" in page()
+assert me.post("/forget").status_code == 204
+assert "possibly the same browser as" not in page()
+app.DB = tmp / "fp2.db"
+me = new()
+post(me, attrs=F)
+me.post("/forget")
+assert not post(new(), attrs=F)["recognised_without_cookie"]  # Forget me means forgotten
+app.rdap.fetch = lambda ip: {**got}
+app.DB = tmp / "forget.db"
+me = new()
+post(me)
+with app.db() as con:
+    assert con.execute("SELECT COUNT(*) FROM rdap_cache").fetchone()[0] == 1
+me.post("/forget")
+with app.db() as con:
+    assert con.execute("SELECT COUNT(*) FROM rdap_cache").fetchone()[0] == 0  # the cached lookup of my IP too
+
+# a slow DNS server doesn't hold the page up
+import time
+app.DB = tmp / "slow.db"
+app.reverse_dns = lambda ip: time.sleep(12)
+began = time.monotonic()
+assert post(new())["rdns"] is None and time.monotonic() - began < 11
+app.reverse_dns = lambda ip: None
+
+# ---- evaluation
+app.DB = tmp / "eval.db"
+app.rdap.fetch = lambda ip: {**got}
+post(new()); post(new(), email="x@acme.in"); post(new(), email="y@wrong.com")
+(tmp / "truth.csv").write_text("visit,company,aliases\n1,acme.in,Acme Technologies Pvt Ltd\n2,acme.in,\n3,none,\n99,acme.in,\n", encoding="utf-8")
+truth = evaluate.read_truth(tmp / "truth.csv")
+table, used = evaluate.evaluate(app.load_visits(), truth)
+table = dict(table)
+assert used == 3
+assert table["Typed email"]["right"] == 1 and table["Typed email"]["wrong"] == 1 and table["Typed email"]["precision"] == 0.5
+assert table["RDAP / Prefix2Org"]["answers"] == 3 and table["RDAP / Prefix2Org"]["right"] == 2 and table["RDAP / Prefix2Org"]["coverage"] == 1
+
+print("all company tests passed")
