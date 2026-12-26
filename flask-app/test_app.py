@@ -72,6 +72,9 @@ assert "medium confidence" not in c.get("/dashboard").get_data(as_text=True)  # 
 home = c.get("/").get_data(as_text=True)
 assert home.index('field.value = ""') < home.index("  loadSnitcher();\n  const attrs".replace("\n", "\r\n" if "\r\n" in home else "\n"))
 
+page = c.get("/history").get_data(as_text=True)
+assert "history.js" in page and "/collect" not in page and "fetch(" not in page  # the game sends nothing
+
 # device location
 app.DB = tmp / "loc.db"
 app.reverse_geocode = lambda lat, lon: "Test Road, Lucknow"

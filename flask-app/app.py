@@ -190,6 +190,11 @@ def locate():
     return render_template("locate.html")  # IP vs GPS/Wi-Fi comparison; runs only on button click + browser permission
 
 
+@app.get("/history")
+def history():
+    return render_template("history.html")  # a game with invented people; runs in the browser, sends nothing
+
+
 @app.post("/collect")
 def collect():
     ip = client_ip()

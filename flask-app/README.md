@@ -96,4 +96,6 @@ Only collect data after consent (the page asks first), and only from people who 
 - `python3 history_demo.py --one --links 10`: one example, step by step
 - `python3 history_demo.py --visible 0.3`: the tracker sees only 30% of the clicks, as with a tracker blocker
 
+**On a phone:** open `/history`. You play an invented person and tap links while a tracker guesses who you are. It is the same method in JavaScript (`static/history.js`) with 5,000 users, runs in the browser and sends nothing.
+
 The invented network has 20,000 users; the paper searched over 300 million, so the percentages cannot be compared with theirs. The pattern can: more links help, the paper's method beats the simpler ones, and a clear winner is usually right.

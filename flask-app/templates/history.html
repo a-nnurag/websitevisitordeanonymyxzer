@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Can your clicks give you away?</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+<style>
+main { max-width: 640px; }
+#guess { position: sticky; top: 0; background: #1d2330; color: #fff; border-radius: 8px; padding: 14px 16px; margin: 16px 0; }
+#guess b { font-size: 18px; display: block; }
+#guess ol { margin: 8px 0 0; padding-left: 20px; font-size: 14px; }
+#guess.found { background: #b00020; }
+.item { display: block; width: 100%; text-align: left; background: #fff; color: #1d2330; border: 1px solid #d5d9e0; margin: 8px 0; padding: 12px 14px; }
+.item small { display: block; color: #4a5263; margin-top: 3px; }
+.item:disabled { background: #e9ecf2; color: #4a5263; }
+.plain { background: #fff; color: #2457d6; border: 1px solid #2457d6; }
+label { display: flex; gap: 10px; align-items: center; min-height: 44px; }
+label input { width: 22px; height: 22px; flex: none; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Can your clicks give you away?</h1>
+  <p id="who">Inventing 5,000 people…</p>
+  <p>Tap the links this person would read. A tracker sees <b>only the links</b>, never the name. Watch it work out who you are.</p>
+  <div id="guess" role="status"><b id="verdict">No clicks yet</b><span id="detail">Every one of the 5,000 people is still possible.</span><ol id="top"></ol></div>
+  <label><input type="checkbox" id="blocker"> Use a tracker blocker (hides about 70% of clicks)</label>
+  <h2>Your feed</h2>
+  <div id="feed"></div>
+  <p><button id="more" class="plain">More links</button> <button id="again">Be someone else</button></p>
+  <h2>How it works</h2>
+  <ol>
+    <li><b>Search:</b> who posted each link you tapped?</li>
+    <li><b>Crawl:</b> who follows those accounts? They are the candidates.</li>
+    <li><b>Rank:</b> whose feed explains your taps best? Someone who follows many accounts matches by chance more easily, so they score lower.</li>
+  </ol>
+  <p><small>All people, accounts and links here are invented. It runs only in your browser: nothing you tap is sent or saved.
+     Method: Su, Shukla, Goel and Narayanan, "De-anonymizing Web Browsing Data with Social Networks", 2017. The real study searched over 300 million Twitter users, which is much harder than 5,000.</small></p>
+  <p><a href="/">What does a website know about you?</a></p>
+</main>
+<script src="{{ url_for('static', filename='history.js') }}"></script>
+<script>
+const $ = id => document.getElementById(id);
+const MORE = 10;
+let net, me, taps, shown;
+
+const title = item => item.link.startsWith("viral/") ? "Trending: the video everyone is sharing"
+  : TOPICS[NAMES[net.topic[item.from]]][Number(item.link.split("/")[1]) % 3];
+const handle = u => `@${NAMES[net.topic[u]]}_${u}`;
+
+function update() {
+  const seen = taps.filter(t => !$("blocker").checked || t.luck < 0.3).map(t => t.link);
+  const r = identify(net, seen), first = r.ranking[0];
+  const sure = r.useful >= 3 && r.lead >= 3;  // measured on invented users: right about 95% of the time
+  const hidden = taps.length - seen.length;
+  $("guess").className = sure ? "found" : "";
+  $("verdict").textContent = !taps.length ? "No clicks yet" : !first ? "Nothing to go on yet"
+    : !sure ? "Not sure yet" : first.user === me ? `Found you: person ${me}` : `It thinks you are person ${first.user}. Wrong!`;
+  $("detail").textContent = !taps.length ? "Every one of the 5,000 people is still possible."
+    : `${taps.length} tap${taps.length > 1 ? "s" : ""}${hidden ? `, ${hidden} hidden by the blocker` : ""}. `
+      + (first ? `${r.candidates.toLocaleString("en")} of 5,000 people could have done this.` : seen.length ? "Links that everyone shares don't help." : "The tracker saw nothing.");
+  $("top").replaceChildren(...r.ranking.slice(0, 3).map(x => {
+    const li = document.createElement("li");
+    li.textContent = `Person ${x.user}${x.user === me ? " (you)" : ""}: ${x.hits} of ${r.useful} links in their feed, score ${x.score.toFixed(1)}`;
+    return li;
+  }));
+}
+
+function more() {
+  for (let added = 0, tries = 0; added < MORE && tries < 500; tries++) {
+    const item = feedItem(net, me);
+    if (shown.has(item.link)) continue;
+    shown.add(item.link);
+    added++;
+    const b = document.createElement("button"), small = document.createElement("small");
+    b.className = "item";
+    b.textContent = title(item);
+    small.textContent = item.link.startsWith("viral/") ? "Shared by hundreds of accounts" : handle(item.from) + (item.suggested ? " · suggested for you" : "");
+    b.append(small);
+    b.onclick = () => { b.disabled = true; taps.push({ link: item.link, luck: Math.random() }); update(); };
+    $("feed").append(b);
+  }
+}
+
+function start() {
+  me = Math.floor(Math.random() * net.users);
+  taps = []; shown = new Set();
+  $("feed").replaceChildren();
+  $("who").textContent = `You are now person ${me}, an invented user who likes ${NAMES[net.topic[me]]} and follows ${net.friends[me].length} accounts.`;
+  more();
+  update();
+}
+
+$("more").onclick = more;
+$("again").onclick = () => { start(); scrollTo(0, 0); };
+$("blocker").onchange = update;
+setTimeout(() => { net = makeNetwork(); net.rand = Math.random; start(); }, 30);  // lets the page appear first
+</script>
+</body>
+</html>
