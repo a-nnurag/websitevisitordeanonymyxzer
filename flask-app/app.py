@@ -239,7 +239,7 @@ def collect():
     guess = evidence.decide(company_clues(visit, context))
     response = jsonify(ip=ip, rdns=rdns, ipinfo=info, visits_by_this_device=seen, visits_by_this_browser=len(mine),
                        domain=domain, location=location, link_domain=link_domain, recognised_without_cookie=bool(visit["fp_match"]),
-                       company={k: guess[k] for k in ("company", "level", "reasons", "conflict")})
+                       company={k: guess[k] for k in ("company", "level", "reasons", "conflict", "ranking")})
     https = request.is_secure or request.headers.get("X-Forwarded-Proto") == "https"  # ngrok ends TLS before us
     response.set_cookie(COOKIE, visitor_id, max_age=COOKIE_AGE, httponly=True, samesite="Lax", secure=https)
     return response

@@ -22,10 +22,9 @@
       <td>{% if i.error %}lookup failed: {{ i.error }}{% else %}
           {{ i.city }}, {{ i.regionName }}, {{ i.country }}<br><small>{{ i.isp }} / {{ i.org }}<br>{{ i.as }}</small>{% endif %}
           </td>
-      <td>{% set e = v.evidence %}{% if e.company %}<b>{{ "Company" if e.level == "high" else "Possible company" }}: {{ e.company }}</b>
-          <br><small>{{ e.level }} confidence{% for r in e.reasons %}<br>{{ r }}{% endfor %}</small>
-          {% elif e.conflict %}<b>Unknown: the clues disagree</b><small>{% for r in e.reasons %}<br>{{ r }}{% endfor %}</small>
-          {% else %}unknown{% endif %}</td>
+      <td>{% for c in v.evidence.ranking %}{% if not loop.first %}<br>{% endif %}<b>{{ c.rank }}. {{ c.company }}</b>
+          <small>({{ c.level }} confidence{% if c.tied %}, tied{% endif %}){% for r in c.reasons %}<br>{{ r }}{% endfor %}</small>
+          {% else %}unknown{% endfor %}</td>
       <td>{% set l = v.location %}{% if l %}{{ l.address or "address unknown" }}<br>
           <a href="https://www.openstreetmap.org/?mlat={{ l.lat }}&mlon={{ l.lon }}#map=16/{{ l.lat }}/{{ l.lon }}">{{ "%.5f, %.5f"|format(l.lat, l.lon) }}</a>
           <br><small>±{{ l.accuracy }} m, {{ l.source }}{% if v.ip_km is not none %}<br>{{ "%.1f"|format(v.ip_km) }} km from the IP guess{% endif %}</small>

@@ -18,7 +18,7 @@ python app.py
 
 ## Which company is the visitor from?
 
-Every check gives a clue: a company, a confidence and a reason. `evidence.py` picks the strongest one. If the strongest clues name different companies, the dashboard says "Unknown: the clues disagree".
+Every check gives a clue: a company, a confidence and a reason. `evidence.py` groups the clues by company and shows the top three: highest confidence first, then the number of clues that agree. "Tied" means two companies are equally strong. `evaluate.py` counts a visit as unanswered when the strongest clues name different companies.
 
 | Clue | Confidence | Code | Weak point |
 |---|---|---|---|

@@ -38,12 +38,12 @@ assert companies.parse_range("10.0.0.1") is None and companies.parse_range("junk
 assert companies.company_for("8.8.8.8", {"a.com": ["8.8.8.0/24"], "b.com": ["8.8.8.8/32"]}) is None  # shared provider
 companies.RANGES = tmp / "ranges.json"
 companies.RANGES.write_text('{"acme.test": ["203.0.113.0/24"]}', encoding="utf-8")
-assert "Possible company: acme.test" in c.get("/dashboard").get_data(as_text=True)
+assert "1. acme.test" in c.get("/dashboard").get_data(as_text=True)
 app.ip_info = lambda ip: {"query": "203.0.113.5", "mobile": True}
 companies.RANGES.write_text('{"acme.test": ["203.0.113.0/24"]}', encoding="utf-8")
 app.DB = tmp / "mobile.db"
 c.post("/collect", json=body)
-assert "Possible company" not in c.get("/dashboard").get_data(as_text=True)  # mobile network: no label
+assert "confidence" not in c.get("/dashboard").get_data(as_text=True)  # mobile network: no label
 
 # learned mappings
 import sqlite3
@@ -55,20 +55,20 @@ old.execute("CREATE TABLE visits (id INTEGER PRIMARY KEY, time TEXT, ip TEXT, rd
 old.close()
 companies.RANGES = tmp / "none.json"
 app.ip_info = lambda ip: {"query": "203.0.113.7"}
-label = "Possible company: beta.in"
+label = "1. beta.in"
 assert c.post("/collect", json=body).json["domain"] is None
 assert c.post("/collect", json={**body, "email": "a@gmail.com"}).json["domain"] is None
 assert c.post("/collect", json={**body, "email": "priya@beta.in"}).json["domain"] == "beta.in"
 page = c.get("/dashboard").get_data(as_text=True)
-assert "Gave an email at beta.in" in page and label in page and "priya" not in page
+assert "Gave an email at beta.in" in page and label in page and "medium confidence" in page and "priya" not in page
 assert b"priya" not in app.DB.read_bytes()  # the address itself is never stored
 c.post("/collect", json={**body, "email": "x@other.io"})
-assert "Possible company" not in c.get("/dashboard").get_data(as_text=True)  # two domains on one IP: no guess
+assert "medium confidence" not in c.get("/dashboard").get_data(as_text=True)  # two domains on one IP: no guess
 app.DB = tmp / "shared.db"
 app.ip_info = lambda ip: {"query": "203.0.113.8", "mobile": True}
 c.post("/collect", json={**body, "email": "priya@beta.in"})
 c.post("/collect", json=body)
-assert label not in c.get("/dashboard").get_data(as_text=True)  # nothing is learned from a mobile address
+assert "medium confidence" not in c.get("/dashboard").get_data(as_text=True)  # nothing is learned from a mobile address
 home = c.get("/").get_data(as_text=True)
 assert home.index('field.value = ""') < home.index("  loadSnitcher();\n  const attrs".replace("\n", "\r\n" if "\r\n" in home else "\n"))
 

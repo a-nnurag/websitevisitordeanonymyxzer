@@ -1,7 +1,7 @@
 """Combine every clue about a visitor's company into one answer with a confidence and a reason.
 
 Each check produces clue(company, level, reason). The strongest level wins; if clues at that level name different
-companies the answer is unknown. The levels are starting guesses: measure them with evaluate.py.
+companies there is no single answer, only a ranking of the candidates. The levels are starting guesses: measure them with evaluate.py.
 """
 import re
 
@@ -70,9 +70,27 @@ def clue(company, level, kind, reason):
     return {"company": company, "level": level, "kind": kind, "reason": reason}
 
 
+def rank(clues, top=3):
+    """The likeliest companies, best first. Highest confidence wins, then the number of clues that agree.
+
+    -> [{rank, company, level, reasons, tied}]; tied = another company has exactly the same strength, so the order is arbitrary.
+    """
+    groups = []
+    for c in sorted(clues, key=lambda c: -LEVELS[c["level"]]):  # stable: equal clues keep their order
+        group = next((g for g in groups if same_company(g[0]["company"], c["company"])), None)
+        if group:
+            group.append(c)
+        else:
+            groups.append([c])
+    strength = lambda g: (LEVELS[g[0]["level"]], len(g))
+    groups.sort(key=strength, reverse=True)
+    return [{"rank": n, "company": g[0]["company"], "level": g[0]["level"], "reasons": [c["reason"] for c in g],
+             "tied": sum(strength(x) == strength(g) for x in groups) > 1} for n, g in enumerate(groups[:top], 1)]
+
+
 def decide(clues):
-    """-> {company, level, reasons, conflict, clues}; company is None when nothing is known or the best clues disagree."""
-    out = {"company": None, "level": None, "reasons": [], "conflict": False, "clues": clues}
+    """-> {company, level, reasons, conflict, clues, ranking}; company is None when nothing is known or the best clues disagree."""
+    out = {"company": None, "level": None, "reasons": [], "conflict": False, "clues": clues, "ranking": rank(clues)}
     if not clues:
         return out
     top = max(LEVELS[c["level"]] for c in clues)

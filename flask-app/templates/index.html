@@ -171,9 +171,12 @@ document.getElementById("go").onclick = async e => {
   row("Device location", l ? `${l.lat.toFixed(5)}, ${l.lon.toFixed(5)} (±${l.accuracy} m, ${l.source})` : "not shared");
   if (l) row("Nearest address", l.address);
   row("WebRTC IPs", webrtc_ips.join(", "));
-  const c = s.company;
-  row("Company guess", c.company ? `${c.company} (${c.level} confidence)` : c.conflict ? "unknown, the clues disagree" : "unknown");
-  for (const reason of c.reasons) row("  because", reason);
+  const ranking = s.company.ranking;
+  if (!ranking.length) row("Company guess", "unknown");
+  for (const c of ranking) {
+    row(`Company guess ${c.rank}`, `${c.company} (${c.level} confidence${c.tied ? ", tied" : ""})`);
+    for (const reason of c.reasons) row("  because", reason);
+  }
   row("Browser fingerprint", fingerprint);
   if (s.recognised_without_cookie) row("Recognised without a cookie", "possibly: your browser matches an earlier visitor");
   row("Times this device visited", s.visits_by_this_device);

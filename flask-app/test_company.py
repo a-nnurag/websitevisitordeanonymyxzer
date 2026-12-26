@@ -31,6 +31,11 @@ d = evidence.decide([C("beta.in", "high"), C("Acme Ltd", "medium"), C("Beta Pvt 
 assert d["company"] == "beta.in" and d["level"] == "high" and d["reasons"] == ["high beta.in", "low Beta Pvt Ltd"]
 d = evidence.decide([C("beta.in", "medium"), C("Acme Ltd", "medium")])
 assert d["company"] is None and d["conflict"]
+assert [(r["rank"], r["company"], r["tied"]) for r in d["ranking"]] == [(1, "beta.in", True), (2, "Acme Ltd", True)]
+r = evidence.rank([C("Low Ltd", "low"), C("beta.in", "medium"), C("Acme Ltd", "medium"), C("acme.com", "low"), C("Zeta", "low")])
+assert [x["company"] for x in r] == ["Acme Ltd", "beta.in", "Low Ltd"]  # more clues break a tie; three at most
+assert [x["tied"] for x in r] == [False, False, True] and r[0]["reasons"] == ["medium Acme Ltd", "low acme.com"]
+assert evidence.rank([]) == []
 
 # ---- links
 SECRET, now = "s" * 32, 1_800_000_000
@@ -168,11 +173,11 @@ page = lambda: new().get("/dashboard").get_data(as_text=True)
 
 r = post(new())
 assert r["company"]["company"] == "Acme Technologies Pvt Ltd" and r["company"]["level"] == "medium", r["company"]
-assert "Possible company: Acme Technologies Pvt Ltd" in page() and "(RDAP)" in page()
+assert "1. Acme Technologies Pvt Ltd" in page() and "(RDAP)" in page()
 assert "Priya" not in page() and b"Priya" not in app.DB.read_bytes()
 r = post(new(), link=links.make("beta.in", 1, SECRET))
 assert r["link_domain"] == "beta.in" and r["company"]["company"] == "beta.in" and r["company"]["level"] == "high"
-assert "Company: beta.in" in page()
+assert "1. beta.in" in page()
 assert post(new(), link="beta.in_99999999999_" + "0" * 32)["link_domain"] is None
 assert post(new(), link={"x": 1})["link_domain"] is None
 
@@ -202,7 +207,7 @@ app.reverse_dns = lambda ip: None
 post(new(), email="a@beta.in")
 r = post(new())
 assert r["company"]["company"] is None and "beta.in" not in json.dumps(r)
-assert "Possible company: beta.in" in page()
+assert "1. beta.in" in page()
 
 # no cookie: recognised by fingerprint, shown as "possibly", and gone after Forget me
 app.DB = tmp / "fp.db"
