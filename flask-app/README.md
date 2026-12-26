@@ -87,3 +87,13 @@ Wireshark idea: capture while clicking the button, then filter with `dns`, `tcp.
 
 ## Ethics
 Only collect data after consent (the page asks first), and only from people who agreed. Delete `visits.db` after the demo.
+
+## Can a browsing history reveal who you are? (simulation)
+
+`history_demo.py` repeats the experiment of "De-anonymizing Web Browsing Data with Social Networks" (Su et al., 2017) on an invented social network. It takes a history without a name, finds who posted each link, collects their followers and ranks them by how well their feed explains the history. All users are made up, and it is not connected to the visitor pages.
+
+- `python3 history_demo.py`: how often the right user is found, for the paper's method and two simpler ones
+- `python3 history_demo.py --one --links 10`: one example, step by step
+- `python3 history_demo.py --visible 0.3`: the tracker sees only 30% of the clicks, as with a tracker blocker
+
+The invented network has 20,000 users; the paper searched over 300 million, so the percentages cannot be compared with theirs. The pattern can: more links help, the paper's method beats the simpler ones, and a clear winner is usually right.
