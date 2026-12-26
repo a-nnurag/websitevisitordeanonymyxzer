@@ -13,6 +13,7 @@ import evaluate
 import evidence
 import fingerprint
 import links
+import networks
 import prefix2org
 import rdap
 
@@ -36,6 +37,51 @@ r = evidence.rank([C("Low Ltd", "low"), C("beta.in", "medium"), C("Acme Ltd", "m
 assert [x["company"] for x in r] == ["Acme Ltd", "beta.in", "Low Ltd"]  # more clues break a tie; three at most
 assert [x["tied"] for x in r] == [False, False, True] and r[0]["reasons"] == ["medium Acme Ltd", "low acme.com"]
 assert evidence.rank([]) == []
+
+for name in ("Sahaj Network Pvt. Ltd.", "Blazenet Pvt Ltd", "AMARNATH INFOLINK PVT LTD", "Shree Omkar Infocom Pvt Ltd", "IRG WIFI Service Pvt. Ltd."):
+    assert evidence.is_operator(name), name
+for name in ("Reserve Bank of India", "Cabinet Secretariat", "Planet Labs", "Uber India Systems Private Limited", "Pine Labs Pvt. Ltd."):
+    assert not evidence.is_operator(name), name
+
+# ---- network owners (made-up rows in the published format)
+import os
+import zipfile
+networks.DB = tmp / "networks.db"
+assert networks.lookup("203.0.114.9") is None and networks.refresh_if_old() is None  # no list: nothing happens
+def make_zip(path, body):
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("ip-to-asn.csv", "network,asn,country_code,name,org,domain\n" + body)
+make_zip(tmp / "a.zip", """203.0.114.0/24,64501,IN,ACME-AS,"Acme Technologies, Pvt Ltd",Acme.in
+203.0.116.0/22,64502,IN,FOO,Foo Broadband Pvt Ltd,foo.in
+2400:cb00::/32,64501,IN,ACME-AS,"Acme Technologies, Pvt Ltd",acme.in
+8.8.8.0/24,15169,US,GOOGLE,Google LLC,google.com
+""")
+assert networks.build(tmp / "a.zip") == 3
+found = networks.lookup("203.0.114.255")
+assert found["org"] == "Acme Technologies, Pvt Ltd" and found["domain"] == "acme.in" and found["asn"] == 64501 and not found["operator"]
+assert networks.lookup("203.0.119.255")["operator"] and networks.lookup("2400:cb00::1")["asn"] == 64501
+assert [networks.lookup(x) for x in ("203.0.115.0", "203.0.113.255", "8.8.8.8", "::1")] == [None] * 4
+assert len(networks.ranges_of("acme.in")) == 2 and len(networks.ranges_of("Acme Ltd")) == 2 and not networks.ranges_of("other.in")
+make_zip(tmp / "empty.zip", "")
+try:
+    networks.build(tmp / "empty.zip")
+    raise SystemExit("an empty list was accepted")
+except ValueError:
+    assert networks.lookup("203.0.114.9")  # yesterday's list survives
+# daily update: only when a day old, once at a time, and a failure is retried after an hour
+ran = []
+networks.update, networks.companies.main = lambda: ran.append("net"), lambda args: 1 / 0
+assert networks.refresh_if_old() is None
+os.utime(networks.DB, (1, 1))
+worker = networks.refresh_if_old()
+worker.join()
+assert ran == ["net"] and not networks._state["running"] and networks.refresh_if_old() is None
+networks._state["last_try"] = 0
+networks.refresh_if_old().join()
+assert ran == ["net", "net"]
+networks.DB = tmp / "no-networks.db"
+from datetime import date
+assert prefix2org.recent_months(date(2026, 2, 5)) == [(2026, 2), (2026, 1), (2025, 12), (2025, 11)]
 
 # ---- links
 SECRET, now = "s" * 32, 1_800_000_000
@@ -199,6 +245,18 @@ for flag in ("proxy", "hosting", "mobile"):
     app.ip_info = lambda ip, flag=flag: {**public, flag: True}
     assert post(new())["company"]["company"] is None
 assert not calls
+app.ip_info = lambda ip: dict(public)
+
+# the network owner is a weak clue that the stronger registry clue outranks
+app.DB, networks.DB = tmp / "asn.db", tmp / "networks.db"
+app.ip_info = lambda ip: {**public, "query": "203.0.114.9"}
+app.rdap.fetch = lambda ip: None
+r = post(new())["company"]
+assert r["ranking"][0]["company"] == "Acme Technologies, Pvt Ltd" and r["level"] == "low" and "AS64501" in r["reasons"][0]
+assert "Network owner (ASN)" in page() and "IPLocate.io" in page()
+app.ip_info = lambda ip: {**public, "query": "203.0.116.9"}
+assert not post(new())["company"]["ranking"]  # an ISP
+networks.DB = tmp / "no-networks.db"
 app.ip_info = lambda ip: dict(public)
 
 # what someone else typed is shown on the dashboard, never to another visitor

@@ -1,10 +1,13 @@
 """Offline IP -> organisation lookup from the Prefix2Org dataset (Gouda, Dainotti, Testart, IMC 2025).
 
-1. Download a data file (over 100 MB; needs Git LFS): https://github.com/ISS-GT/Prefix2Org
-2. pip install pyarrow
-3. py prefix2org.py prefix2org_2026-12-01.parquet             make prefix2org.db (IPv4)
-   py prefix2org.py file.parquet --rir APNIC                  only the Asia-Pacific registry: much smaller
-4. py prefix2org.py --ip 49.36.0.1                            try it
+1. pip install pyarrow
+2. py prefix2org.py --latest --rir APNIC                      download the newest monthly file (over 100 MB) and make
+                                                              prefix2org.db: IPv4, Asia-Pacific registry only
+   py prefix2org.py file.parquet                              or use a file you already have, all registries
+3. py prefix2org.py --ip 49.36.0.1                            try it
+
+The licence does not let us pass the data on: never commit the file or the database. Publications must cite the dataset
+(the citation is in its README) and be reported to iss-gt-info@cc.gatech.edu.
 
 Only pyarrow's reader is needed to build; the app itself uses the standard library.
 """
@@ -12,13 +15,19 @@ import argparse
 import ipaddress
 import json
 import os
+import shutil
 import sqlite3
 import sys
+import tempfile
+import urllib.error
+import urllib.request
+from datetime import date
 from pathlib import Path
 
 import evidence
 
 DB = Path(os.environ.get("PREFIX2ORG_DB") or Path(__file__).with_name("prefix2org.db"))
+URL = "https://github.com/ISS-GT/Prefix2Org/raw/refs/heads/main/data/prefix2org_{}-{:02}-01.parquet"
 OWNER, CUSTOMERS, GROUP = "Direct Owner (DO)", "Delegated Customer(s) (DC)", "Cluster Org Name"
 
 
@@ -49,6 +58,30 @@ def build(path, db=DB, rir=None, v6=False):
     return count
 
 
+def recent_months(today, count=4):
+    """This month first. A month is sometimes missing, so look back a few."""
+    n = today.year * 12 + today.month - 1
+    return [((n - i) // 12, (n - i) % 12 + 1) for i in range(count)]
+
+
+def build_latest(rir=None, today=None):
+    with tempfile.TemporaryDirectory() as folder:
+        file = Path(folder) / "data.parquet"
+        for year, month in recent_months(today or date.today()):
+            try:
+                with urllib.request.urlopen(URL.format(year, month), timeout=60) as r, open(file, "wb") as f:
+                    shutil.copyfileobj(r, f)
+            except urllib.error.HTTPError as e:
+                if e.code == 404:
+                    continue
+                raise
+            count = build(file, rir=rir)
+            if not count:
+                raise ValueError(f"no prefixes for registry {rir!r}")
+            return f"{count} prefixes from {year}-{month:02}"
+    raise ValueError("no recent Prefix2Org file found")
+
+
 def lookup(ip, db=None):
     """Longest prefix match, as a router does it. None if there is no database or no match."""
     db = db or DB
@@ -76,10 +109,13 @@ if __name__ == "__main__":
     p.add_argument("--rir", help="keep one registry: APNIC, ARIN, RIPE, LACNIC or AFRINIC")
     p.add_argument("--v6", action="store_true", help="IPv6 instead of IPv4")
     p.add_argument("--ip")
+    p.add_argument("--latest", action="store_true", help="download the newest file first")
     a = p.parse_args()
-    if a.parquet:
+    if a.latest:
+        print(f"{build_latest(rir=a.rir)} -> {DB}")
+    elif a.parquet:
         print(f"{build(a.parquet, rir=a.rir, v6=a.v6)} prefixes -> {DB}")
     if a.ip:
         print(json.dumps(lookup(a.ip), indent=1))
-    if not (a.parquet or a.ip):
+    if not (a.latest or a.parquet or a.ip):
         p.print_help()

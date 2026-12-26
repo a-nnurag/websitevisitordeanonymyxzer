@@ -17,7 +17,7 @@
     {% for v in visits %}{% set i = v.ipinfo %}
     <tr>
       <td>{{ v.time }}<br><small>visit {{ v.id }}</small></td>
-      <td>{{ v.ip }}<br><small>{{ v.rdns or "no PTR record" }}</small>
+      <td>{{ v.ip }} <small><a href="https://bgp.he.net/ip/{{ v.ipinfo.query or v.ip }}" target="_blank" rel="noreferrer">check</a></small><br><small>{{ v.rdns or "no PTR record" }}</small>
           {% if i.note %}<br><small>public: {{ i.query }}</small>{% endif %}</td>
       <td>{% if i.error %}lookup failed: {{ i.error }}{% else %}
           {{ i.city }}, {{ i.regionName }}, {{ i.country }}<br><small>{{ i.isp }} / {{ i.org }}<br>{{ i.as }}</small>{% endif %}
@@ -38,6 +38,7 @@
         <table>
           {% if v.rdap %}<tr><th>IP block (RDAP)</th><td>{{ v.rdap.holder or "holder not kept" }}<br>{{ v.rdap.start }} to {{ v.rdap.end }}, {{ v.rdap.type }}{% if v.rdap.operator and v.rdap.holder %}<br>network operator, not an employer{% endif %}</td></tr>{% endif %}
           {% if v.prefix2org %}<tr><th>IP block (Prefix2Org)</th><td>{{ v.prefix2org.holder }}<br>{{ v.prefix2org.prefix }}, owner {{ v.prefix2org.owner }}</td></tr>{% endif %}
+          {% if v.network %}<tr><th>Network owner (ASN)</th><td>{{ v.network.org }}{% if v.network.domain %} ({{ v.network.domain }}){% endif %}<br>AS{{ v.network.asn }}, {{ v.network.network }}{% if v.network.operator %}, internet provider{% endif %}</td></tr>{% endif %}
           <tr><th>User-Agent</th><td>{{ v.user_agent }}</td></tr>
           <tr><th>Accept-Language</th><td>{{ v.accept_language }}</td></tr>
           {% for k, val in v.attrs.items() %}<tr><th>{{ k }}</th><td>{{ val }}</td></tr>{% endfor %}
@@ -49,6 +50,7 @@
     {% endfor %}
     </tbody>
   </table>
+  <p><small>IP address data powered by <a href="https://www.iplocate.io">IPLocate.io</a></small></p>
 </main>
 </body>
 </html>

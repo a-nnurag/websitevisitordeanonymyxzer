@@ -2,11 +2,13 @@
 
 py companies.py                 add YC's 2026 Indian startups, then look up every domain in companies.txt
 py companies.py data.csv ...    also import CSVs (MCA data from data.gov.in, or any dataset with website/email columns)
+After that it also updates the network owner list (networks.py) and, on Render, the Prefix2Org data (prefix2org.py).
 Add your own domains (e.g. your college's) to companies.txt, one per line.
 """
 import csv
 import ipaddress
 import json
+import os
 import re
 import socket
 import sys
@@ -111,5 +113,20 @@ def main(csv_paths):
     print(f"{len(domains)} domains in {LIST.name}; {len(table)} publish usable ranges -> {RANGES.name}")
 
 
+def update_other_lists():
+    """One command refreshes everything, so Render's build command never has to change. A failed list never stops a deploy."""
+    import networks  # here, because these modules import this one
+    import prefix2org
+    jobs = [("network owners", networks.update)]
+    if os.environ.get("RENDER"):  # over 100 MB, so not on every run on a laptop: use prefix2org.py --latest there
+        jobs.append(("Prefix2Org", lambda: prefix2org.build_latest(rir="APNIC")))
+    for name, job in jobs:
+        try:
+            print(f"{name}: {job()}")
+        except Exception as e:
+            print(f"{name} not updated: {e!r}")
+
+
 if __name__ == "__main__":
     main(sys.argv[1:])
+    update_other_lists()

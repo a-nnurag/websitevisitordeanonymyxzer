@@ -18,8 +18,8 @@ import app
 import evidence
 
 KINDS = {"link": "Signed link", "email": "Typed email", "cookie": "Same browser", "rdns": "Reverse DNS",
-         "registry": "RDAP / Prefix2Org", "learned": "Learned from IP", "dns": "DNS and SPF ranges"}
-FROM_IP = ("rdns", "registry", "learned", "dns")
+         "registry": "RDAP / Prefix2Org", "learned": "Learned from IP", "network": "Network owner (ASN)", "dns": "DNS and SPF ranges"}
+FROM_IP = ("rdns", "registry", "learned", "network", "dns")
 
 
 def read_truth(path):
@@ -52,7 +52,7 @@ def evaluate(visits, truth):
     truth = {v: truth[v] for v in visits}
     pick = lambda kinds: {v: evidence.decide([c for c in clues if c["kind"] in kinds])["company"] for v, clues in visits.items()}
     table = [(label, score(pick((kind,)), truth)) for kind, label in KINDS.items()]
-    table += [("IP only (last four)", score(pick(FROM_IP), truth)), ("Everything", score(pick(tuple(KINDS)), truth))]
+    table += [("IP only (last five)", score(pick(FROM_IP), truth)), ("Everything", score(pick(tuple(KINDS)), truth))]
     return table, len(truth)
 
 

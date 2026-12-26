@@ -2,6 +2,8 @@ visits.db
 offices.csv
 company_ranges.json
 prefix2org.db
+networks.db
+networks.db.tmp
 prefix2org.db.tmp
 *.parquet
 truth.csv

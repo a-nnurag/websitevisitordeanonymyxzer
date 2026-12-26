@@ -21,6 +21,10 @@ OPERATOR_PHRASES = ("bharat sanchar", "mahanagar telephone", "atria convergence"
                     "shyam spectra", "data center", "data centre", "private customer", "asia pacific network information",
                     "indian registry for internet", "national internet exchange", "internet assigned numbers",
                     "early registration", "not allocated", "reserved")
+# India has thousands of small ISPs called "Something Network" or "Somenet". Calling a home user their employee is worse than
+# "unknown", so these are dropped too, at the cost of a few real firms (Juniper Networks).
+ISP_NAME = re.compile(r"\b(?!(?:cabinet|planet|magnet)\b)\w*nets?\b|network|\w*link\b|connect|wi ?fi|broad|fib(?:er|re)|cable|wire|host"
+                      r"|server|telnet|telecom|comtel|info(?:com|media|way)|network information cent")
 ORG_WORDS = LEGAL - {"the", "and", "of", "co", "sa", "ag"} | COMMON | set(
     "university college institute school academy hospital bank ministry government department council municipal "
     "corporation foundation trust society association labs laboratories industries motors pharma insurance consultancy "
@@ -59,7 +63,7 @@ def is_operator(name):
     """ISP, cloud, registry or placeholder: not an employer."""
     w = words(name)
     text = " ".join(w)
-    return not w or bool(OPERATOR_WORDS & set(w)) or any(p in text for p in OPERATOR_PHRASES)
+    return not w or bool(OPERATOR_WORDS & set(w)) or any(p in text for p in OPERATOR_PHRASES) or bool(ISP_NAME.search(text))
 
 
 def looks_like_org(name):

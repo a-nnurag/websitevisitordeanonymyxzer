@@ -28,6 +28,7 @@ Every check gives a clue: a company, a confidence and a reason. `evidence.py` gr
 | Reverse DNS name in `companies.txt` that also points back to the IP | medium | `app.py` | Few companies set one |
 | Registered holder of the IP block | medium | `rdap.py`, `prefix2org.py` | Registry records can be old; small offices often appear under their ISP |
 | Someone else gave an email from this IP | medium | `app.py` | Shared offices |
+| Organisation that runs the network (ASN) | low | `networks.py` | Only organisations with their own network; a small ISP can slip through |
 | IP in a range published in DNS | low | `companies.py` | Often a mail server |
 
 VPN, cloud and mobile addresses only use the first three. ISP, cloud and registry names are never shown as a company (`OPERATOR_WORDS` in `evidence.py`; add any ISP it misses).
@@ -36,7 +37,11 @@ VPN, cloud and mobile addresses only use the first three. ISP, cloud and registr
 
 **Signed links:** run `py links.py --new-secret` once and set the result as `LINK_SECRET` on the server and on your computer (PowerShell: `$env:LINK_SECRET = "..."`). Then `py links.py acme.com --base https://your-site/ --days 30` prints a link for that company. Changing or extending it breaks the signature. The page removes the code from the address bar and sends it only after consent.
 
-**Prefix2Org** (optional, works offline): steps are at the top of `prefix2org.py`. `prefix2org.db` is not in git, so on Render it is simply skipped unless you put the file there and set `PREFIX2ORG_DB`.
+**Network owners** (`networks.py`): IPLocate's free list of who runs each network, updated daily, no account needed. `python3 networks.py` downloads it, `--ip` looks up an address and `--company tcs.com` lists every range a company runs.
+
+**Prefix2Org** (`prefix2org.py`): research data on who holds each IP block, new every month. Render downloads it during the build; elsewhere run `python3 prefix2org.py --latest --rir APNIC`. Its licence forbids passing the data on, so never commit it, and asks you to cite it.
+
+**Updates:** every deploy runs `companies.py`, which refreshes all lists. While the site is running, the first home page view after 24 hours refreshes the company and network lists in the background, without a redeploy, so visits are kept. Prefix2Org changes only on deploy.
 
 **Fingerprint without a cookie** (`fingerprint.py`): a visitor with no cookie is compared with earlier browsers using the FP-STALKER rules (at most one small change). The dashboard says "possibly the same browser" and never merges the visits, because identical phones can look the same.
 
