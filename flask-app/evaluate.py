@@ -17,7 +17,7 @@ import sys
 import app
 import evidence
 
-KINDS = {"link": "Signed link", "email": "Typed email", "cookie": "Same browser", "rdns": "Reverse DNS",
+KINDS = {"link": "Signed link", "email": "Typed email", "cookie": "Same browser", "office": "Location at office", "rdns": "Reverse DNS",
          "registry": "RDAP / Prefix2Org", "learned": "Learned from IP", "network": "Network owner (ASN)", "dns": "DNS and SPF ranges"}
 FROM_IP = ("rdns", "registry", "learned", "network", "dns")
 

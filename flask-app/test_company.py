@@ -14,6 +14,7 @@ import evidence
 import fingerprint
 import links
 import networks
+import office
 import prefix2org
 import rdap
 
@@ -257,6 +258,52 @@ assert "Network owner (ASN)" in page() and "IPLocate.io" in page()
 app.ip_info = lambda ip: {**public, "query": "203.0.116.9"}
 assert not post(new())["company"]["ranking"]  # an ISP
 networks.DB = tmp / "no-networks.db"
+app.ip_info = lambda ip: dict(public)
+
+# location at an office: working hours only, one organisation only
+from datetime import datetime, timezone
+IST = "Asia/Calcutta"
+at = lambda day, hour: datetime(2026, 12, day, hour, 0, tzinfo=timezone.utc)
+assert office.working_hours(IST, at(28, 5)) and not office.working_hours(IST, at(28, 21))  # Monday 10:30, Tuesday 02:30
+assert not office.working_hours(IST, at(28, 14)) and not office.working_hours(IST, at(27, 5))  # Monday 19:30, Sunday
+assert not office.working_hours("Nowhere/City") and not office.working_hours(None) and not office.working_hours("../etc/passwd")
+fix, asked = {"lat": 22.5553, "lon": 88.3066, "accuracy": 20}, []
+places = [{"name": "Acme Technologies Pvt Ltd", "office": "company"}, {"name": "ACME", "office": "it"}]
+def fake(lat, lon):
+    asked.append(1)
+    return places
+real_fetch, office.fetch = office.fetch, fake
+assert office.lookup(fix, IST, now=at(28, 5)) == {"name": "Acme Technologies Pvt Ltd", "source": "OpenStreetMap"}
+assert office.lookup(fix, IST, own=lambda loc: "My College", now=at(28, 5))["name"] == "My College" and len(asked) == 1
+assert office.lookup(fix, IST, now=at(28, 21)) is None and office.lookup({**fix, "accuracy": 400}, IST, now=at(28, 5)) is None
+assert office.lookup(None, IST) is None and office.lookup({**fix, "lat": "x"}, IST) is None and len(asked) == 1  # nothing sent
+assert office.lookup(fix, IST, own=lambda loc: float("x"), now=at(28, 5))["name"] == "Acme Technologies Pvt Ltd"
+places.append({"name": "Beta Ltd", "office": "company"})
+assert office.lookup(fix, IST, now=at(28, 5)) is None  # a shared building
+places[:] = [{"name": "WorkHub", "office": "coworking"}]
+assert office.lookup(fix, IST, now=at(28, 5)) is None
+office._used["count"] = office.DAILY_LIMIT
+places[:] = [{"name": "Acme", "office": "company"}]
+assert office.lookup(fix, IST, now=at(28, 5)) is None  # over the daily limit
+office._used["count"] = 0
+def busy(lat, lon):
+    raise OSError("busy")
+office.fetch = busy
+assert office.lookup(fix, IST, now=at(28, 5)) is None
+office.fetch = fake
+app.DB, app.reverse_geocode, app.OFFICES = tmp / "office.db", lambda lat, lon: None, tmp / "no-offices.csv"
+app.rdap.fetch = lambda ip: None
+app.ip_info = lambda ip: {**public, "mobile": True}  # works on mobile data, unlike the IP clues
+office.working_hours = lambda zone, now=None: True
+me = new()
+r = post(me, location=fix, attrs={"timezone": IST})["company"]
+assert r["company"] == "Acme" and r["level"] == "low" and "working hours" in r["reasons"][0]
+for n in (1, 2):
+    with app.db() as con:
+        con.execute("UPDATE visits SET time = ? WHERE id = ?", (f"2026-12-0{n}T11:00:00", n))
+    r = post(me, location=fix, attrs={"timezone": IST})["company"]
+assert r["level"] == "medium" and "3 different days" in r["reasons"][0]
+assert not post(new(), attrs={"timezone": IST})["company"]["ranking"]  # location not shared
 app.ip_info = lambda ip: dict(public)
 
 # what someone else typed is shown on the dashboard, never to another visitor

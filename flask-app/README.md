@@ -25,13 +25,14 @@ Every check gives a clue: a company, a confidence and a reason. `evidence.py` gr
 | Signed link | high | `links.py` | The link can be forwarded |
 | Email typed on the page | high | `app.py` | Not verified, anyone can type any domain |
 | Same browser gave an email or used a link before | high | `vid` cookie | Shared computers |
+| Location shared at one named office or college, weekdays 9:00-19:00 | low; medium after 3 different days | `office.py` | Many offices are not on the map; shared buildings give no answer |
 | Reverse DNS name in `companies.txt` that also points back to the IP | medium | `app.py` | Few companies set one |
 | Registered holder of the IP block | medium | `rdap.py`, `prefix2org.py` | Registry records can be old; small offices often appear under their ISP |
 | Someone else gave an email from this IP | medium | `app.py` | Shared offices |
 | Organisation that runs the network (ASN) | low | `networks.py` | Only organisations with their own network; a small ISP can slip through |
 | IP in a range published in DNS | low | `companies.py` | Often a mail server |
 
-VPN, cloud and mobile addresses only use the first three. ISP, cloud and registry names are never shown as a company (`OPERATOR_WORDS` in `evidence.py`; add any ISP it misses).
+VPN, cloud and mobile addresses only use the clues that do not come from the IP: link, email, same browser and location. ISP, cloud and registry names are never shown as a company (`OPERATOR_WORDS` in `evidence.py`; add any ISP it misses).
 
 **RDAP** (`py rdap.py 49.36.0.1` to try one address) asks the regional registry for the smallest registered block around the IP. Answers also contain staff names, emails and phone numbers; these are never stored. A small block with no organisation word in its name may be one person's home line, so that name is dropped too. Answers are cached for 30 days. An ISP's answer is cached for that one IP only, because its block can contain smaller customer blocks.
 

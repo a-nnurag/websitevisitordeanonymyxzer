@@ -30,6 +30,7 @@ import evidence
 import fingerprint
 import links
 import networks
+import office
 import prefix2org
 import rdap
 
@@ -48,7 +49,7 @@ def db():
         id INTEGER PRIMARY KEY, time TEXT, ip TEXT, rdns TEXT, ipinfo TEXT,
         user_agent TEXT, accept_language TEXT, fingerprint TEXT, attrs TEXT, webrtc_ips TEXT)""")
     have = [c[1] for c in con.execute("PRAGMA table_info(visits)")]
-    for column in ("domain", "location", "visitor_id", "link_domain", "rdns_ok", "rdap", "prefix2org", "network", "fp_match"):  # databases made before these features
+    for column in ("domain", "location", "visitor_id", "link_domain", "rdns_ok", "rdap", "prefix2org", "network", "office", "fp_match"):  # databases made before these features
         if column not in have:
             con.execute(f"ALTER TABLE visits ADD COLUMN {column} TEXT")
     return con
@@ -206,7 +207,8 @@ def collect():
     if len(attrs_json) > 5000:  # cutting the text would store broken JSON and crash the dashboard
         attrs_json = "{}"
     jobs = [(POOL.submit(confirmed_reverse_dns, ip), (None, False)), (POOL.submit(ip_info, ip), {"error": "lookup timed out"}),
-            (POOL.submit(device_location, data.get("location")), None)]
+            (POOL.submit(device_location, data.get("location")), None),
+            (POOL.submit(office.lookup, data.get("location"), attrs.get("timezone") if isinstance(attrs, dict) else None, nearby_office), None)]
     lookups, deadline = [], time.monotonic() + 9  # a slow DNS server must not hold the page (or the only worker) up
     for job, missing in jobs:
         try:
@@ -223,7 +225,7 @@ def collect():
              "accept_language": request.headers.get("Accept-Language", "")[:200],
              "fingerprint": str(data.get("fingerprint") or "")[:64], "attrs": json.loads(attrs_json), "webrtc_ips": webrtc_ips,
              "domain": domain, "location": location, "visitor_id": visitor_id, "link_domain": link_domain,
-             "rdap": None, "prefix2org": None, "network": None, "fp_match": None}
+             "rdap": None, "prefix2org": None, "network": None, "office": lookups[3], "fp_match": None}
     if not shared_network(info) and _is_public(public_ip(visit)):
         visit["prefix2org"] = prefix2org.lookup(public_ip(visit))
         visit["network"] = networks.lookup(public_ip(visit))
@@ -309,7 +311,7 @@ def load_visits():
         v["device_visits"] = counts[v["fingerprint"]] if v["fingerprint"] else 1  # no fingerprint: can't be linked
         v["browser_visits"] = browser_visits[v["visitor_id"]] if v["visitor_id"] else 0
         loc, info = v["location"], v["ipinfo"]
-        v["office"] = nearby_office(loc)
+        v["near_office"] = nearby_office(loc)
         v["ip_km"] = (km(loc["lat"], loc["lon"], info["lat"], info["lon"])
                       if loc and info.get("lat") is not None and info.get("lon") is not None else None)
         v["evidence"] = evidence.decide(company_clues(v, context))
@@ -319,7 +321,7 @@ def load_visits():
 def unpack(row):
     v = dict(row)
     for column, empty in (("ipinfo", "{}"), ("attrs", "{}"), ("webrtc_ips", "[]"), ("location", "null"),
-                          ("rdap", "null"), ("prefix2org", "null"), ("network", "null"), ("fp_match", "null")):
+                          ("rdap", "null"), ("prefix2org", "null"), ("network", "null"), ("office", "null"), ("fp_match", "null")):
         v[column] = json.loads(v[column] or empty)
     return v
 
@@ -331,15 +333,17 @@ def public_ip(v):
 def company_context(rows):
     """What other visits teach us. Recent only for IPs, because addresses get reassigned."""
     cutoff = (datetime.now() - timedelta(days=30)).isoformat(timespec="seconds")
-    learned, gave = {}, {}  # public IP -> email domains given from it; cookie ID -> domains that browser ever showed
+    learned, gave, office_days = {}, {}, {}  # public IP -> email domains given from it; cookie ID -> domains that browser ever showed
     for v in rows:
         if v["domain"] and v["time"] >= cutoff and not shared_network(v["ipinfo"]):
             learned.setdefault(public_ip(v), set()).add(v["domain"])
+        if v["visitor_id"] and v["office"]:
+            office_days.setdefault((v["visitor_id"], v["office"]["name"]), set()).add(v["time"][:10])
         if v["visitor_id"]:
             for kind, domain in (("email", v["domain"]), ("link", v["link_domain"])):
                 if domain:
                     gave.setdefault(v["visitor_id"], {}).setdefault(domain, set()).add(kind)
-    return {"learned": learned, "gave": gave, "ranges": companies.load_ranges(), "domains": companies.load_domains()}
+    return {"learned": learned, "gave": gave, "office_days": office_days, "ranges": companies.load_ranges(), "domains": companies.load_domains()}
 
 
 def company_clues(v, context):
@@ -354,6 +358,11 @@ def company_clues(v, context):
         if domain not in (v["domain"], v["link_domain"]):
             how = "gave" if "email" in kinds else "used the link for"
             add(domain, "high", "cookie", f"Same browser {how} {domain} on another visit")
+    if v["office"]:  # from the device, so it also works on mobile data
+        name = v["office"]["name"]
+        days = len(context["office_days"].get((v["visitor_id"], name), ()))
+        often = f" on {days} different days" if days > 1 else ""
+        add(name, "medium" if days >= 3 else "low", "office", f"Shared a location at {name} in working hours{often} ({v['office']['source']})")
     if shared_network(v["ipinfo"]):
         return clues  # the address says nothing about an employer
     host = (v["rdns"] or "").lower().rstrip(".")

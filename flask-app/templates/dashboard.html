@@ -28,7 +28,7 @@
       <td>{% set l = v.location %}{% if l %}{{ l.address or "address unknown" }}<br>
           <a href="https://www.openstreetmap.org/?mlat={{ l.lat }}&mlon={{ l.lon }}#map=16/{{ l.lat }}/{{ l.lon }}">{{ "%.5f, %.5f"|format(l.lat, l.lon) }}</a>
           <br><small>±{{ l.accuracy }} m, {{ l.source }}{% if v.ip_km is not none %}<br>{{ "%.1f"|format(v.ip_km) }} km from the IP guess{% endif %}</small>
-          {% if v.office %}<br><b>At office: {{ v.office }}</b>{% endif %}{% else %}not shared{% endif %}</td>
+          {% if v.near_office %}<br><b>At office: {{ v.near_office }}</b>{% endif %}{% else %}not shared{% endif %}</td>
       <td>{% if i.mobile %}mobile {% endif %}{% if i.proxy %}<span class="leak">VPN/proxy</span> {% endif %}{% if i.hosting %}datacenter{% endif %}</td>
       <td>{{ v.webrtc_ips|join(", ") }}
           {% if v.leak %}<br><span class="leak">Extra public IP via WebRTC: {{ v.leak|join(", ") }}</span><br><small>(a real-IP leak if this visitor uses a VPN)</small>{% endif %}</td>
@@ -50,7 +50,7 @@
     {% endfor %}
     </tbody>
   </table>
-  <p><small>IP address data powered by <a href="https://www.iplocate.io">IPLocate.io</a></small></p>
+  <p><small>IP address data powered by <a href="https://www.iplocate.io">IPLocate.io</a>. Offices &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a></small></p>
 </main>
 </body>
 </html>
