@@ -39,6 +39,8 @@ Enter them on Render under Environment, never in the code.
 | `google_login.py` | Sign in with Google |
 | `office_hosts.py` | The office trick |
 | `web.py` | Visitor IP, rate limit, small request helpers |
+| `templates/base.html`, `templates/parts.html` | Header and footer; the company, time and fact blocks used on several pages |
+| `static/style.css`, `static/page.js` | The look of every page; local times and Copy buttons |
 
 ## Database
 

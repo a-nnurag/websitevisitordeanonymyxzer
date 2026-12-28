@@ -1,39 +1,52 @@
-<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
-<title>Your websites</title>
-</head>
-<body>
-<main>
-  <h1>See which companies visit your website</h1>
-  {% if problem %}<p class="problem">{{ problem }}</p>{% endif %}
+{% extends "base.html" %}
+{% block title %}My websites{% endblock %}
+{% block main %}
+<div class="wrap">
+  {% if problem %}<p class="problem" role="alert">{{ problem }}</p>{% endif %}
   {% if not email %}
-    {% if can_sign_in %}<p><a class="button" href="/login/google?as=owner">Sign in with Google</a></p>
-    {% else %}<p>Google sign-in is not set up on this server yet.</p>{% endif %}
+  <div class="check">
+    <div>
+      <h1>See which companies visit your website</h1>
+      <p>Add one line to your website. It asks visitors for permission, then shows you the company behind each visit and how sure we are.</p>
+      <ol>
+        <li>Sign in and add your website's address.</li>
+        <li>Paste the line we give you into your pages.</li>
+        <li>Visits appear here as people accept.</li>
+      </ol>
+    </div>
+    <div class="panel">
+      <h2>Sign in</h2>
+      {% if can_sign_in %}
+      <p>Use the Google account that was approved for this project.</p>
+      <p><a class="button" href="/login/google?as=owner">Sign in with Google</a></p>
+      {% else %}<p>Google sign-in is not set up on this server yet.</p>{% endif %}
+    </div>
+  </div>
   {% else %}
-  <form method="post" action="/logout"><p>Signed in as {{ email }} <button class="plain">Sign out</button></p></form>
-  <form method="post" action="/sites">
-    <p><label for="domain">Website address</label><br>
-       <input id="domain" name="domain" type="text" placeholder="shop.com" required> <button>Add website</button></p>
+  <div class="account"><h1>My websites</h1>
+    <form method="post" action="/logout"><span class="muted">{{ email }}</span> &nbsp;<button class="plain small">Sign out</button></form></div>
+  <form class="inline-form" method="post" action="/sites" style="margin-bottom:40px">
+    <label for="domain">Website address<input id="domain" name="domain" type="text" placeholder="shop.com" autocapitalize="none" required></label>
+    <button>Add website</button>
   </form>
   {% for s in sites %}
-  <h2>{{ s.domain }}</h2>
-  <p><a href="/sites/{{ s.id }}">{{ s.visits }} visit{{ "" if s.visits == 1 else "s" }}</a></p>
-  <p>Paste this line before <code>&lt;/body&gt;</code> on every page:</p>
-  <pre>&lt;script src="{{ base }}/t.js" data-key="{{ s.public_key }}" defer&gt;&lt;/script&gt;</pre>
-  <details><summary>Optional: "Forget me" link and work emails</summary>
-    <p>A link that deletes a visitor's data. Please put it on your privacy page:</p>
-    <pre>&lt;a href="#" onclick="visitorInsights.forget(); return false"&gt;Forget me&lt;/a&gt;</pre>
-    <p>If a visitor types a work email into your own form, this sends only the part after @:</p>
-    <pre>visitorInsights.email(form.email.value)</pre>
-  </details>
-  <form method="post" action="/sites/{{ s.id }}/delete" onsubmit="return confirm('Delete {{ s.domain }} and all its visits?')"><p><button class="plain">Delete website</button></p></form>
+  <article class="site">
+    <div class="site-head"><h2>{{ s.domain }}</h2>
+      {% if s.visits %}<a class="button" href="/sites/{{ s.id }}">See {{ s.visits }} visit{{ "" if s.visits == 1 else "s" }}</a>
+      {% else %}<span class="muted">Waiting for the first visit</span>{% endif %}</div>
+    <details{% if not s.visits %} open{% endif %}><summary>Set up the script</summary>
+      <p style="margin-top:14px">Paste this before <code>&lt;/body&gt;</code> on every page. It only works on {{ s.domain }}{% if s.domain != "localhost" %} and its subdomains{% endif %}.</p>
+      <div class="snippet"><pre>&lt;script src="{{ base }}/t.js" data-key="{{ s.public_key }}" defer&gt;&lt;/script&gt;</pre><button type="button" class="plain small" data-copy>Copy</button></div>
+      <p><b>Forget me link.</b> Put this on your privacy page, so visitors can delete their data.</p>
+      <div class="snippet"><pre>&lt;a href="#" onclick="visitorInsights.forget(); return false"&gt;Forget me&lt;/a&gt;</pre><button type="button" class="plain small" data-copy>Copy</button></div>
+      <p><b>Work emails.</b> If a visitor fills in your own form, this sends only the part after @.</p>
+      <div class="snippet"><pre>visitorInsights.email(form.email.value)</pre><button type="button" class="plain small" data-copy>Copy</button></div>
+      <form method="post" action="/sites/{{ s.id }}/delete" onsubmit="return confirm('Delete {{ s.domain }} and all its visits?')"><button class="danger">Delete website and its visits</button></form>
+    </details>
+  </article>
+  {% else %}
+  <div class="empty"><h3>No websites yet</h3><p>Type an address above. To try it on your own computer first, add <code>localhost</code>.</p></div>
   {% endfor %}
   {% endif %}
-  <p><a href="/">Back</a></p>
-</main>
-</body>
-</html>
+</div>
+{% endblock %}

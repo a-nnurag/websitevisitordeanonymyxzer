@@ -1,48 +1,99 @@
-<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>What does a website know about you?</title>
-<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
-</head>
-<body>
-<main>
-  <h1>What does a website know about you?</h1>
-  <p>This is a college computer networks demo. If you agree, this page records your IP address, reverse DNS name,
-     the ISP/location of your IP, a browser fingerprint and a WebRTC test, and shows you the result.
-     It sets a cookie so we recognise this browser for 90 days, and links an email domain you give to your earlier visits.
-     Your browser will also ask to share your location; if you allow it, we store it and send it to OpenStreetMap to get the address.
-     On weekdays from 9:00 to 19:00 we also use it to guess which office or college you are at. We read it once, when you click, never in the background.
-     We look up who your IP address is registered to in public records and, if the link you followed was made for a company, note which one.
-     If you have no cookie from us, we compare your browser with earlier visits to see whether it can be recognised anyway.
-     If you name your company, by email, link or Google sign-in, we remember it for this IP address for 20 days, here and for other websites that use this service.
-     Everything is deleted after 90 days (<a href="/privacy">details</a>).
-     It also loads Snitcher, a commercial visitor-identification service, so the results can be compared.
-     Nothing is collected until you click the button.</p>
-  <p><label for="email">Work or college email (optional)</label><br>
-     <input id="email" type="email" autocomplete="off"><br>
-     <small>We keep only the part after @.</small></p>
-  <button id="go">I agree, show me</button>
-  <p><button id="forget">Forget me</button> <small>Deletes our cookie and this browser's visits (not what Snitcher holds).</small></p>
-  <p><a href="/sites">Use this on your own website</a></p>
-  <p><a href="/locate">Compare location sources and Bluetooth on your own device</a> (nothing stored)</p>
-  <p><a href="/history">Can your clicks give you away? Try it with invented people</a> (nothing stored)</p>
-  <p><small>IP address data powered by <a href="https://www.iplocate.io">IPLocate.io</a>. Offices &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a></small></p>
+{% extends "base.html" %}
+{% import "parts.html" as ui %}
+{% block title %}Which company is a visit from?{% endblock %}
+{% block main %}
+<div class="hero"><div class="wrap">
+  <div>
+    <h1>Find out which company a website visit comes from</h1>
+    <p>Small companies browse through an ordinary Airtel or Jio line, so a normal IP lookup shows only the provider. We combine several clues and tell you how sure we are.</p>
+    <div class="actions"><a class="button" href="#check">Check my visit</a><a href="/sites">Use it on my website</a></div>
+  </div>
+  <figure class="example">
+    <figcaption>Example with an invented company</figcaption>
+    <ol>
+      <li><span>Internet provider</span><span>Airtel, Noida</span></li>
+      <li><span>Registered owner of the address</span><span>Only the provider</span></li>
+      <li><span>Company names on the same line</span><span>erp and vpn</span></li>
+    </ol>
+    <div class="answer">Acme Foods {{ ui.level("medium", "medium confidence") }}</div>
+  </figure>
+</div></div>
 
-  <section id="out" hidden>
-    <h2>What we learned</h2>
-    <table id="results"></table>
-    <p><a id="confirm" class="button" href="/me">Is this right? Confirm your company</a></p>
-    <h2>How to protect yourself</h2>
+<div class="wrap">
+<section id="check" class="check">
+  <div>
+    <h2>Check my visit</h2>
+    <p>Nothing is collected until you click the button. If you agree, this happens once:</p>
+    <dl class="facts">
+      <div><dt>We record</dt><dd>Your IP address and what public records say about it, your browser's details and fingerprint, a WebRTC test, and the company your link was made for, if any.</dd></div>
+      <div><dt>We set a cookie</dt><dd>So we recognise this browser. Without one, we compare your browser with earlier visits.</dd></div>
+      <div><dt>We ask for your location</dt><dd>You can refuse. If you allow it, we store it and send it to OpenStreetMap for the address. On weekdays from 9:00 to 19:00 we also use it to guess your office or college. We read it once, never in the background.</dd></div>
+      <div><dt>If you name your company</dt><dd>We remember it for your IP address for 20 days, here and for other websites that use this service.</dd></div>
+      <div><dt>We load Snitcher</dt><dd>A commercial service that identifies visitors, so we can compare results.</dd></div>
+      <div><dt>We delete it</dt><dd>After 90 days, or when you click "Forget me". <a href="/privacy">Privacy details</a></dd></div>
+    </dl>
+  </div>
+  <div class="panel">
+    <label for="email">Work or college email (optional)</label>
+    <input id="email" type="email" autocomplete="off" aria-describedby="email-note">
+    <p id="email-note"><small>We keep only the part after @.</small></p>
+    <p><button id="go">I agree, show me</button></p>
+    <hr style="border:0;border-top:1px solid var(--line);margin:24px 0">
+    <p><small>Been here before? This deletes our cookie and this browser's visits, but not what Snitcher holds.</small></p>
+    <button id="forget" class="plain small">Forget me</button>
+  </div>
+</section>
+
+<section id="out" hidden>
+  <h2 id="answer" tabindex="-1">Your result</h2>
+  <div class="panel">
+    <ol id="ranking" class="ranking"></ol>
+    <div id="unknown"><h3>Company unknown</h3><p>Your connection shows only the internet provider. That is normal on home or mobile internet.</p></div>
+    <p style="margin-top:20px"><a id="confirm" class="button plain" href="/me">Confirm or correct my company</a></p>
+  </div>
+  <h3 style="margin-top:36px">What your visit showed us</h3>
+  <details class="group" open><summary>Network</summary><dl id="network" class="facts"></dl></details>
+  <details class="group"><summary>Place</summary><dl id="place" class="facts"></dl></details>
+  <details class="group"><summary>Browser</summary><dl id="browser" class="facts"></dl></details>
+  <details class="group"><summary>How to show less</summary>
     <ul>
-      <li><b>IP address / ISP / location:</b> use a VPN or Tor. A website always sees the IP it talks to.</li>
-      <li><b>WebRTC leak:</b> use Firefox (<code>media.peerconnection.enabled = false</code>), Brave, or a VPN with WebRTC protection.</li>
-      <li><b>Fingerprint:</b> Tor Browser or Brave make browsers look alike or randomise canvas, so the fingerprint stops being unique.</li>
-    </ul>
-  </section>
-</main>
+      <li><b>IP address, provider and place:</b> use a VPN or Tor. A website always sees the address it talks to.</li>
+      <li><b>WebRTC:</b> use Firefox (<code>media.peerconnection.enabled = false</code>), Brave, or a VPN with WebRTC protection.</li>
+      <li><b>Fingerprint:</b> Tor Browser and Brave make browsers look alike, so yours stops being unique.</li>
+    </ul></details>
+</section>
 
+<section>
+  <h2>Where the answer comes from</h2>
+  <p>Every clue has a confidence. The strongest clue wins, and clues that agree count together.</p>
+  <div class="scroll"><table>
+    <thead><tr><th>Clue</th><th>Confidence</th><th>Where it falls short</th></tr></thead>
+    <tbody>
+      {% for name, step, label, weak in (
+        ("Sign-in with a company Google account", "verified", "Verified", "Needs a click from the visitor"),
+        ("Work email, or a link made for one company", "high", "High", "Emails are not checked, links can be forwarded"),
+        ("Registered owner of the IP address", "medium", "Medium", "Small offices are listed under their provider"),
+        ("Someone else on the same address named a company", "medium", "Medium", "Shared buildings"),
+        ("A company server on the same internet line", "medium", "Low to medium", "Few offices run one"),
+        ("Location at one named office, in working hours", "medium", "Low to medium", "Needs permission; many offices are not on the map"),
+        ("Owner of the whole network", "low", "Low", "Only large organisations have their own")) %}
+      <tr><td>{{ name }}</td><td>{{ ui.level(step, label) }}</td><td class="muted">{{ weak }}</td></tr>
+      {% endfor %}
+    </tbody>
+  </table></div>
+</section>
+
+<section>
+  <h2>Two more experiments</h2>
+  <p>Neither one stores anything.</p>
+  <div class="links">
+    <div class="panel"><h3><a href="/locate">Location test</a></h3><p>Compare what your IP address, Wi-Fi and GPS each say about where you are.</p></div>
+    <div class="panel"><h3><a href="/history">Click test</a></h3><p>Play an invented person and see how few links it takes to recognise you.</p></div>
+  </div>
+</section>
+</div>
+{% endblock %}
+{% block script %}
 <script>
 // A signed link carries ?c=... Take it out of the address bar at once, so Snitcher and bookmarks don't get it. Sent only after consent.
 const linkToken = new URLSearchParams(window.location.search).get("c");
@@ -127,11 +178,30 @@ function deviceLocation() {
   });
 }
 
-function row(k, v) {
-  const tr = document.createElement("tr");
-  tr.innerHTML = "<th></th><td></td>";
-  tr.cells[0].textContent = k; tr.cells[1].textContent = v ?? "-";
-  document.getElementById("results").append(tr);
+const $ = id => document.getElementById(id);
+const make = (tag, text) => Object.assign(document.createElement(tag), { textContent: text ?? "" });
+
+// One line in a list of facts. Text only, never HTML: names come from outside.
+function fact(list, name, value) {
+  const line = document.createElement("div");
+  line.append(make("dt", name), make("dd", value === "" ? "-" : value ?? "-"));
+  $(list).append(line);
+}
+
+function showCompanies(ranking) {
+  $("unknown").hidden = ranking.length > 0;
+  $("ranking").replaceChildren(...ranking.map(c => {
+    const item = document.createElement("li"), name = document.createElement("div"), reasons = document.createElement("ul");
+    const level = document.createElement("span"), steps = document.createElement("span");
+    name.className = "name"; level.className = "level"; steps.className = "steps";
+    level.dataset.level = c.level;
+    steps.append(...Array.from({ length: 4 }, () => document.createElement("i")));
+    level.append(steps, make("span", c.label + (c.tied ? ", tied" : "")));
+    name.append(make("span", `${c.rank}. ${c.company}`), level);
+    reasons.append(...c.reasons.map(r => make("li", r)));
+    item.append(name, reasons);
+    return item;
+  }));
 }
 
 // Snitcher (commercial B2B visitor identification), loaded only after consent. Its results show in the Snitcher web dashboard.
@@ -150,7 +220,7 @@ document.getElementById("forget").onclick = async e => {
 };
 
 document.getElementById("go").onclick = async e => {
-  e.target.disabled = true; e.target.textContent = "Collecting...";
+  e.target.disabled = true; e.target.textContent = "Checking, up to 20 seconds";
   const field = document.getElementById("email"), email = field.value.trim();
   field.value = ""; field.disabled = true;  // emptied before Snitcher loads, so it can't capture the address
   loadSnitcher();
@@ -166,33 +236,33 @@ document.getElementById("go").onclick = async e => {
     return;
   }
   const s = await r.json(), i = s.ipinfo;
-  row("IP address (seen by server)", s.ip);
-  row("Reverse DNS (PTR)", s.rdns);
-  if (i.note) row("Note", i.note);
-  row("Public IP", i.query);
-  row("Location", [i.city, i.regionName, i.country].filter(Boolean).join(", "));
-  row("ISP / Organisation", `${i.isp ?? "-"} / ${i.org ?? "-"}`);
-  row("ASN", i.as);
-  row("Mobile / Proxy-VPN / Hosting", `${i.mobile} / ${i.proxy} / ${i.hosting}`);
+  showCompanies(s.company.ranking);
+
+  fact("network", "IP address", s.ip);
+  if (i.note) fact("network", "Note", i.note);
+  if (i.query && i.query !== s.ip) fact("network", "Public IP address", i.query);
+  fact("network", "Internet provider", i.isp);
+  fact("network", "Network", i.as);
+  fact("network", "Reverse DNS name", s.rdns);
+  fact("network", "Type of connection", [i.mobile && "mobile", i.proxy && "VPN or proxy", i.hosting && "datacentre"].filter(Boolean).join(", ") || "ordinary line");
+  fact("network", "WebRTC addresses", webrtc_ips.join(", ") || "none");
+
   const l = s.location;
-  row("Device location", l ? `${l.lat.toFixed(5)}, ${l.lon.toFixed(5)} (±${l.accuracy} m, ${l.source})` : "not shared");
-  if (l) row("Nearest address", l.address);
-  row("WebRTC IPs", webrtc_ips.join(", "));
-  const ranking = s.company.ranking;
-  if (!ranking.length) row("Company guess", "unknown");
-  for (const c of ranking) {
-    row(`Company guess ${c.rank}`, `${c.company} (${c.label}${c.tied ? ", tied" : ""})`);
-    for (const reason of c.reasons) row("  because", reason);
-  }
-  row("Browser fingerprint", fingerprint);
-  if (s.recognised_without_cookie) row("Recognised without a cookie", "possibly: your browser matches an earlier visitor");
-  row("Times this device visited", s.visits_by_this_device);
-  row("Times this browser visited (cookie)", s.visits_by_this_browser);
-  if (s.domain) row("Company domain saved", s.domain);
-  for (const [k, v] of Object.entries(attrs)) row("  " + k, v);
-  document.getElementById("out").hidden = false;
+  fact("place", "From your IP address", [i.city, i.regionName, i.country].filter(Boolean).join(", "));
+  fact("place", "From your device", l ? `${l.lat.toFixed(5)}, ${l.lon.toFixed(5)} (±${l.accuracy} m, ${l.source})` : "not shared");
+  if (l) fact("place", "Nearest address", l.address);
+
+  fact("browser", "Visits from this browser", s.visits_by_this_browser);
+  fact("browser", "Visits from devices that look like yours", s.visits_by_this_device);
+  if (s.recognised_without_cookie) fact("browser", "Recognised without a cookie", "possibly: your browser matches an earlier visitor");
+  if (s.domain) fact("browser", "Company we saved", s.domain);
+  fact("browser", "Fingerprint", fingerprint);
+  for (const [k, v] of Object.entries(attrs)) fact("browser", k, v);
+
+  $("out").hidden = false;
   e.target.textContent = "Done";
+  $("out").scrollIntoView();
+  $("answer").focus({ preventScroll: true });
 };
 </script>
-</body>
-</html>
+{% endblock %}

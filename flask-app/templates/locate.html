@@ -1,21 +1,24 @@
-<!DOCTYPE html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Location sources demo</title>
-<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+{% extends "base.html" %}
+{% block title %}Location test{% endblock %}
+{% block head %}<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <style>
-body{font:15px system-ui;margin:0;padding:12px;max-width:760px;margin:auto}
-#map{height:340px;border-radius:8px}button{padding:8px 12px;margin:4px 4px 4px 0}
-pre{background:#f4f4f4;padding:8px;border-radius:6px;white-space:pre-wrap}
-</style></head><body>
-<h2>Where am I? Compare location sources</h2>
-<p>Test on your own device only. Nothing is stored; the IP lookup sends your IP to ipwho.is and the address lookup sends your coordinates to OpenStreetMap (Nominatim).</p>
-<button id="go">1. Locate (IP + GPS/Wi-Fi)</button>
-<button id="ble">2. Nearby Bluetooth device</button>
-<div id="map"></div>
-<pre id="out">Press a button.</pre>
+#map { height: 380px; border-radius: 8px; margin: 24px 0; z-index: 0; }
+#out { margin: 0; padding: 0; list-style: none; }
+#out li { padding: 10px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+</style>{% endblock %}
+{% block main %}
+<div class="wrap">
+  <h1>Location test</h1>
+  <p>Compare how close your IP address, Wi-Fi and GPS get. Use your own device. We store nothing, but the IP lookup sends your IP address to ipwho.is, and the address lookup sends your coordinates to OpenStreetMap.</p>
+  <p class="buttons"><button id="go">Find my location</button> <button id="ble" class="plain">Find a Bluetooth device</button></p>
+  <div id="map"></div>
+  <ul id="out" role="status"><li>Results appear here.</li></ul>
+</div>
+{% endblock %}
+{% block script %}
 <script>
-const out = document.getElementById("out"), log = s => out.textContent += "\n" + s;
+const out = document.getElementById("out"), log = s => { const li = document.createElement("li"); li.textContent = s; out.append(li); };
 const map = L.map("map").setView([20, 78], 4);
 L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {attribution: "© OpenStreetMap"}).addTo(map);
 const km = (a, b, c, d) => { // haversine
@@ -47,7 +50,7 @@ async function address(la, lo) {
 }
 
 document.getElementById("go").onclick = async () => {
-  out.textContent = "Working...";
+  out.replaceChildren(); log("Working. Your browser may ask for permission.");
   let ip; try { ip = await ipLoc(); } catch (e) { log("IP lookup failed: " + e.message); }
   if (!navigator.geolocation) return log("Geolocation not supported");
   if (!isSecureContext) return log("Geolocation needs HTTPS or localhost (see how-to).");
@@ -83,4 +86,5 @@ document.getElementById("ble").onclick = async () => {
     }
   } catch (e) { log("Bluetooth: " + e.message); }
 };
-</script></body></html>
+</script>
+{% endblock %}

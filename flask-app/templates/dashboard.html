@@ -1,57 +1,62 @@
-<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Visitor dashboard</title>
-<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
-</head>
-<body>
-<main>
-  <h1>Visitor dashboard ({{ visits|length }} visits)</h1>
-  <table>
-    <thead><tr>
-      <th>Time (UTC)</th><th>IP / reverse DNS</th><th>Location / ISP / ASN</th><th>Company</th><th>Device location</th><th>Flags</th>
-      <th>WebRTC IPs</th><th>Fingerprint</th><th>Details</th>
-    </tr></thead>
-    <tbody>
-    {% for v in visits %}{% set i = v.ipinfo %}
-    <tr>
-      <td>{{ v.time }}<br><small>visit {{ v.id }}</small></td>
-      <td>{{ v.ip }} <small><a href="https://bgp.he.net/ip/{{ v.public_ip }}" target="_blank" rel="noreferrer">check</a></small><br><small>{{ v.rdns or "no PTR record" }}</small>
-          {% if i.note %}<br><small>public: {{ i.query }}</small>{% endif %}</td>
-      <td>{% if i.error %}lookup failed: {{ i.error }}{% else %}
-          {{ i.city }}, {{ i.regionName }}, {{ i.country }}<br><small>{{ i.isp }} / {{ i.org }}<br>{{ i.as }}</small>{% endif %}
-          </td>
-      <td>{% for c in v.evidence.ranking %}{% if not loop.first %}<br>{% endif %}<b>{{ c.rank }}. {{ c.company }}</b>
-          <small>({{ c.label }}{% if c.tied %}, tied{% endif %}){% for r in c.reasons %}<br>{{ r }}{% endfor %}</small>
-          {% else %}unknown{% endfor %}</td>
-      <td>{% set l = v.location %}{% if l %}{{ l.address or "address unknown" }}<br>
-          <a href="https://www.openstreetmap.org/?mlat={{ l.lat }}&mlon={{ l.lon }}#map=16/{{ l.lat }}/{{ l.lon }}">{{ "%.5f, %.5f"|format(l.lat, l.lon) }}</a>
-          <br><small>±{{ l.accuracy }} m, {{ l.source }}{% if v.ip_km is not none %}<br>{{ "%.1f"|format(v.ip_km) }} km from the IP guess{% endif %}</small>
-          {% if v.near_office %}<br><b>At office: {{ v.near_office }}</b>{% endif %}{% else %}not shared{% endif %}</td>
-      <td>{% if i.mobile %}mobile {% endif %}{% if i.proxy %}<span class="leak">VPN/proxy</span> {% endif %}{% if i.hosting %}datacenter{% endif %}</td>
-      <td>{{ v.webrtc_ips|join(", ") }}
-          {% if v.leak %}<br><span class="leak">Extra public IP via WebRTC: {{ v.leak|join(", ") }}</span><br><small>(a real-IP leak if this visitor uses a VPN)</small>{% endif %}</td>
-      <td><code>{{ v.fingerprint }}</code><br><small>{{ v.device_visits }} visit(s) from this device<br>browser {{ v.browser_id }}: {{ v.browser_visits }} visit(s)
-          {% if v.matched_browser_id %}<br>no cookie; possibly the same browser as {{ v.matched_browser_id }}{% if v.matched_changes %} after one change{% endif %}{% endif %}</small></td>
-      <td><details><summary>show</summary>
-        <table>
-          {% if v.rdap %}<tr><th>IP block (RDAP)</th><td>{{ v.rdap.holder or "holder not kept" }}<br>{{ v.rdap.start }} to {{ v.rdap.end }}, {{ v.rdap.type }}{% if v.rdap.operator and v.rdap.holder %}<br>network operator, not an employer{% endif %}</td></tr>{% endif %}
-          {% if v.prefix2org %}<tr><th>IP block (Prefix2Org)</th><td>{{ v.prefix2org.holder }}<br>{{ v.prefix2org.prefix }}, owner {{ v.prefix2org.owner }}</td></tr>{% endif %}
-          {% if v.network %}<tr><th>Network owner (ASN)</th><td>{{ v.network.org }}{% if v.network.domain %} ({{ v.network.domain }}){% endif %}<br>AS{{ v.network.asn }}, {{ v.network.network }}{% if v.network.operator %}, internet provider{% endif %}</td></tr>{% endif %}
-          <tr><th>User-Agent</th><td>{{ v.user_agent }}</td></tr>
-          <tr><th>Accept-Language</th><td>{{ v.accept_language }}</td></tr>
-          {% for k, val in v.attrs.items() %}<tr><th>{{ k }}</th><td>{{ val }}</td></tr>{% endfor %}
-        </table>
-      </details></td>
-    </tr>
-    {% else %}
-    <tr><td colspan="9">No visits yet. Open <a href="/">the home page</a> and click the button.</td></tr>
-    {% endfor %}
-    </tbody>
-  </table>
-  <p><small>IP address data powered by <a href="https://www.iplocate.io">IPLocate.io</a>. Offices &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a></small></p>
-</main>
-</body>
-</html>
+{% extends "base.html" %}
+{% import "parts.html" as ui %}
+{% block title %}Project dashboard{% endblock %}
+{% block main %}
+<div class="wrap">
+  <h1>Project dashboard</h1>
+  <p>Visits to our own demo page, newest first. Open one to see every clue and lookup.</p>
+  <dl class="totals">
+    <div><dt>Visits</dt><dd>{{ visits|length }}</dd></div>
+    <div><dt>With a company</dt><dd>{{ visits|selectattr("evidence.ranking")|list|length }}</dd></div>
+    <div><dt>Browsers</dt><dd>{{ visits|map(attribute="browser_id")|unique|list|length }}</dd></div>
+  </dl>
+  {% for v in visits %}{% set i = v.ipinfo %}{% set l = v.location %}
+  <details class="visit">
+    <summary>{{ ui.visit_start(v) }}
+      <span>{{ v.ip }}{% if i.mobile %}<small>Mobile network</small>{% endif %}{% if i.hosting %}<small>Datacentre</small>{% endif %}
+        {% if i.proxy %}<small class="leak">VPN or proxy</small>{% endif %}{% if v.leak %}<small class="leak">Second public IP seen</small>{% endif %}</span></summary>
+    <div class="more">
+      <div>
+        <h3>Which company</h3>
+        {% if v.evidence.ranking %}{{ ui.ranking(v.evidence.ranking) }}{% else %}<p>No clue points to a company.</p>{% endif %}
+      </div>
+      <div>
+        <h3>Device location</h3>
+        {% if l %}
+        <p>{{ l.address or "Address unknown" }}<br>
+          <a href="https://www.openstreetmap.org/?mlat={{ l.lat }}&mlon={{ l.lon }}#map=16/{{ l.lat }}/{{ l.lon }}">{{ "%.5f, %.5f"|format(l.lat, l.lon) }}</a><br>
+          <small>±{{ l.accuracy }} m, {{ l.source }}{% if v.ip_km is not none %}. {{ "%.1f"|format(v.ip_km) }} km from the IP guess{% endif %}</small></p>
+        {% if v.near_office %}<p><b>At office: {{ v.near_office }}</b></p>{% endif %}
+        {% else %}<p>Not shared.</p>{% endif %}
+      </div>
+      <div>
+        <h3>Network</h3>
+        <dl class="facts">
+          {% call ui.fact("IP address") %}{{ v.ip }} (<a href="https://bgp.he.net/ip/{{ v.public_ip }}" target="_blank" rel="noreferrer">check</a>){% if i.note %}<br><small>public: {{ i.query }}</small>{% endif %}{% endcall %}
+          {% call ui.fact("Reverse DNS") %}{{ v.rdns or "No PTR record" }}{% endcall %}
+          {% call ui.fact("IP location") %}{% if i.error %}Lookup failed: {{ i.error }}{% else %}{{ [i.city, i.regionName, i.country]|select|join(", ") }}{% endif %}{% endcall %}
+          {% call ui.fact("Provider") %}{{ i.isp or "-" }}<br><small>{{ i.org or "" }} {{ i.as or "" }}</small>{% endcall %}
+          {% if v.rdap %}{% call ui.fact("IP block (RDAP)") %}{{ v.rdap.holder or "Holder not kept" }}<br><small>{{ v.rdap.start }} to {{ v.rdap.end }}, {{ v.rdap.type }}{% if v.rdap.operator and v.rdap.holder %}. Network operator, not an employer{% endif %}</small>{% endcall %}{% endif %}
+          {% if v.prefix2org %}{% call ui.fact("IP block (Prefix2Org)") %}{{ v.prefix2org.holder }}<br><small>{{ v.prefix2org.prefix }}, owner {{ v.prefix2org.owner }}</small>{% endcall %}{% endif %}
+          {% if v.network %}{% call ui.fact("Network owner (ASN)") %}{{ v.network.org }}{% if v.network.domain %} ({{ v.network.domain }}){% endif %}<br><small>AS{{ v.network.asn }}, {{ v.network.network }}{% if v.network.operator %}, internet provider{% endif %}</small>{% endcall %}{% endif %}
+          {% call ui.fact("WebRTC addresses") %}{{ v.webrtc_ips|join(", ") or "None" }}{% if v.leak %}<br><span class="leak">Extra public IP via WebRTC: {{ v.leak|join(", ") }}</span><br><small>A real-IP leak if this visitor uses a VPN.</small>{% endif %}{% endcall %}
+        </dl>
+      </div>
+      <div>
+        <h3>Browser</h3>
+        <dl class="facts">
+          {% call ui.fact("Seen before") %}{{ v.device_visits }} visit(s) from this device<br>{{ v.browser_visits }} visit(s) from browser {{ v.browser_id }}{% if v.matched_browser_id %}<br>No cookie; possibly the same browser as {{ v.matched_browser_id }}{% if v.matched_changes %} after one change{% endif %}{% endif %}{% endcall %}
+          {% call ui.fact("Fingerprint") %}{{ v.fingerprint or "-" }}{% endcall %}
+          {% call ui.fact("User agent") %}{{ v.user_agent }}{% endcall %}
+          {% call ui.fact("Languages") %}{{ v.accept_language or "-" }}{% endcall %}
+        </dl>
+        {% if v.attrs %}<details class="group"><summary>All browser details</summary><dl class="facts">
+          {% for k, val in v.attrs.items() %}{% call ui.fact(k) %}{{ val }}{% endcall %}{% endfor %}</dl></details>{% endif %}
+      </div>
+    </div>
+  </details>
+  {% else %}
+  <div class="empty"><h3>No visits yet</h3><p>Open the <a href="/#check">home page</a> and click "I agree, show me".</p></div>
+  {% endfor %}
+</div>
+{% endblock %}

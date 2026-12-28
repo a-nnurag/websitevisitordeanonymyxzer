@@ -1,35 +1,28 @@
-<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Can your clicks give you away?</title>
-<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
-<style>
-main { max-width: 640px; }
-#guess { position: sticky; top: 0; background: #1d2330; color: #fff; border-radius: 8px; padding: 14px 16px; margin: 16px 0; }
-#guess b { font-size: 18px; display: block; }
+{% extends "base.html" %}
+{% block title %}Click test{% endblock %}
+{% block head %}<style>
+#guess { position: sticky; top: 0; background: var(--pine); color: #fff; border-radius: 8px; padding: 16px 18px; margin: 20px 0; z-index: 1; }
+#guess b { font-size: 20px; display: block; }
 #guess ol { margin: 8px 0 0; padding-left: 20px; font-size: 14px; }
-#guess.found { background: #b00020; }
-.item { display: block; width: 100%; text-align: left; background: #fff; color: #1d2330; border: 1px solid #d5d9e0; margin: 8px 0; padding: 12px 14px; }
-.item small { display: block; color: #4a5263; margin-top: 3px; }
-.item:disabled { background: #e9ecf2; color: #4a5263; }
-.plain { background: #fff; color: #2457d6; border: 1px solid #2457d6; }
-label { display: flex; gap: 10px; align-items: center; min-height: 44px; }
-label input { width: 22px; height: 22px; flex: none; }
-</style>
-</head>
-<body>
-<main>
+#guess.found { background: var(--red); }
+.item { display: block; width: 100%; text-align: left; background: #fff; color: var(--ink); border-color: var(--line); margin: 8px 0; padding: 12px 14px; }
+.item:hover { background: var(--mist); }
+.item small { display: block; margin-top: 3px; font-weight: 400; }
+.item:disabled { background: var(--mist); }
+.switch { display: flex; gap: 10px; align-items: center; min-height: 44px; margin-bottom: 24px; }
+.switch input { width: 22px; height: 22px; flex: none; accent-color: var(--pine); }
+</style>{% endblock %}
+{% block main %}
+<div class="wrap narrow">
   <h1>Can your clicks give you away?</h1>
   <p id="who">Inventing 5,000 people…</p>
   <p>Tap the links this person would read. A tracker sees <b>only the links</b>, never the name. Watch it work out who you are.</p>
   <div id="guess" role="status"><b id="verdict">No clicks yet</b><span id="detail">Every one of the 5,000 people is still possible.</span><ol id="top"></ol></div>
-  <label><input type="checkbox" id="blocker"> Use a tracker blocker (hides about 70% of clicks)</label>
+  <label class="switch"><input type="checkbox" id="blocker"> Use a tracker blocker (hides about 70% of clicks)</label>
   <h2>Your feed</h2>
   <div id="feed"></div>
-  <p><button id="more" class="plain">More links</button> <button id="again">Be someone else</button></p>
-  <h2>How it works</h2>
+  <p class="buttons" style="margin-top:16px"><button id="more" class="plain">More links</button> <button id="again">Be someone else</button></p>
+  <h2 style="margin-top:40px">How it works</h2>
   <ol>
     <li><b>Search:</b> who posted each link you tapped?</li>
     <li><b>Crawl:</b> who follows those accounts? They are the candidates.</li>
@@ -37,8 +30,9 @@ label input { width: 22px; height: 22px; flex: none; }
   </ol>
   <p><small>All people, accounts and links here are invented. It runs only in your browser: nothing you tap is sent or saved.
      Method: Su, Shukla, Goel and Narayanan, "De-anonymizing Web Browsing Data with Social Networks", 2017. The real study searched over 300 million Twitter users, which is much harder than 5,000.</small></p>
-  <p><a href="/">What does a website know about you?</a></p>
-</main>
+</div>
+{% endblock %}
+{% block script %}
 <script src="{{ url_for('static', filename='history.js') }}"></script>
 <script>
 const $ = id => document.getElementById(id);
@@ -97,5 +91,4 @@ $("again").onclick = () => { start(); scrollTo(0, 0); };
 $("blocker").onchange = update;
 setTimeout(() => { net = makeNetwork(); net.rand = Math.random; start(); }, 30);  // lets the page appear first
 </script>
-</body>
-</html>
+{% endblock %}

@@ -1,34 +1,28 @@
-<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
-<title>Your company</title>
-</head>
-<body>
-<main>
+{% extends "base.html" %}
+{% import "parts.html" as ui %}
+{% block title %}Your company{% endblock %}
+{% block main %}
+<div class="wrap narrow">
+  {% if problem %}<p class="problem" role="alert">{{ problem }}</p>{% endif %}
   <h1>Which company are you from?</h1>
-  {% if problem %}<p class="problem">{{ problem }}</p>{% endif %}
-  {% for c in visit.evidence.ranking %}
-  <p><b>{{ c.rank }}. {{ c.company }}</b> ({{ c.label }}{% if c.tied %}, tied{% endif %})<br>
-     <small>{{ c.reasons|join(". ") }}.</small></p>
+  {% if visit.evidence.ranking %}
+  <p>This is our answer for your latest visit.</p>
+  <div class="panel">{{ ui.ranking(visit.evidence.ranking) }}</div>
   {% else %}
   <p>We could not tell from your connection. That is normal on home or mobile internet.</p>
-  {% endfor %}
-
-  {% if can_sign_in and visit.evidence.level != "verified" %}
-  <h2>Confirm it</h2>
-  <p><a class="button" href="/login/google">Sign in with your work Google account</a></p>
-  <p><small>We ask Google for your email address, keep only the company part (such as acme.in) and discard the rest.</small></p>
   {% endif %}
   {% if visit.evidence.level != "verified" %}
-  <form method="post" action="/me/company">
-    <p><label for="company">Or type the company name</label><br>
-       <input id="company" name="company" type="text" maxlength="80" required> <button class="plain">Save</button></p>
-  </form>
+  <section>
+    <h2>Confirm it</h2>
+    {% if can_sign_in %}
+    <p>We ask Google for your email address, keep only the company part, such as acme.in, and discard the rest.</p>
+    <p><a class="button" href="/login/google">Sign in with your work Google account</a></p>
+    {% endif %}
+    <form class="inline-form" method="post" action="/me/company" style="margin-top:28px">
+      <label for="company">{{ "Or type" if can_sign_in else "Type" }} the company name<input id="company" name="company" type="text" maxlength="80" required></label>
+      <button class="plain">Save</button>
+    </form>
+  </section>
   {% endif %}
-  <p><a href="/">Back</a> · <a href="/privacy">What we keep</a></p>
-</main>
-</body>
-</html>
+</div>
+{% endblock %}

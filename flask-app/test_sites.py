@@ -59,9 +59,9 @@ c = new()
 c.post("/collect", json=body)
 assert sign_in(c, email="priya@acme.in", hd="acme.in").location == "/me"
 page = text(c.get("/me"))
-assert "1. acme.in" in page and "(verified)" in page and "Sign in with your work" not in page
+assert "1. acme.in" in page and ">verified<" in page and "Sign in with your work" not in page
 assert "priya" not in everything_stored() and "g-1" not in everything_stored()  # a visitor's identity is not kept
-assert "acme.in" in text(c.get("/dashboard")) and "(verified)" in text(c.get("/dashboard"))
+assert "acme.in" in text(c.get("/dashboard")) and ">verified<" in text(c.get("/dashboard"))
 
 neighbour = new()  # same office connection, says nothing
 assert neighbour.post("/collect", json=body).json["company"]["ranking"] == []  # must not be told what others gave

@@ -1,0 +1,19 @@
+{# Shared by several pages, so a company, a time and a fact look the same everywhere. #}
+{% macro level(name, label) %}<span class="level" data-level="{{ name }}"><span class="steps" aria-hidden="true"><i></i><i></i><i></i><i></i></span><span>{{ label }}</span></span>{% endmacro %}
+
+{% macro ranking(companies) %}<ol class="ranking">
+  {% for c in companies %}<li>
+    <div class="name"><span>{{ c.rank }}. {{ c.company }}</span>{{ level(c.level, c.label ~ (", tied" if c.tied else "")) }}</div>
+    <ul>{% for r in c.reasons %}<li>{{ r }}</li>{% endfor %}</ul>
+  </li>{% endfor %}
+</ol>{% endmacro %}
+
+{% macro time(utc) %}<time datetime="{{ utc }}Z">{{ utc[:16]|replace("T", " ") }} UTC</time>{% endmacro %}
+
+{% macro fact(name) %}<div><dt>{{ name }}</dt><dd>{{ caller() }}</dd></div>{% endmacro %}
+
+{# The three columns every visit starts with. #}
+{% macro visit_start(v) %}{% set best = v.evidence.ranking[0] if v.evidence.ranking else none %}
+<span>{{ time(v.time) }}</span>
+<span>{% if best %}<b>{{ best.company }}</b>{{ level(best.level, best.label) }}{% else %}<span class="muted">Company unknown</span>{% endif %}</span>
+<span>{% if v.ipinfo.error %}<span class="muted">Lookup failed</span>{% else %}{{ v.ipinfo.city or "Unknown place" }}<small>{{ v.ipinfo.isp or "" }}</small>{% endif %}</span>{% endmacro %}

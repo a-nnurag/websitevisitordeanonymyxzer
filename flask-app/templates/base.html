@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}{% endblock %} | Visitor Insights</title>
+<link rel="icon" href="{{ url_for('static', filename='icon.svg') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+{% block head %}{% endblock %}
+</head>
+<body>
+<header class="top"><div class="wrap">
+  <a class="brand" href="/"><img src="{{ url_for('static', filename='icon.svg') }}" width="26" height="26" alt="">Visitor Insights</a>
+  <nav aria-label="Main">
+    {% for path, name in (("/", "Check my visit"), ("/sites", "My websites"), ("/privacy", "Privacy")) %}
+    <a href="{{ path }}"{% if request.path == path or (path == "/sites" and request.path.startswith("/sites/")) %} aria-current="page"{% endif %}>{{ name }}</a>
+    {% endfor %}
+  </nav>
+</div></header>
+<main>{% block main %}{% endblock %}</main>
+<footer class="foot"><div class="wrap">
+  <div>A college computer networks project.<br>IP address data powered by <a href="https://www.iplocate.io">IPLocate.io</a>. Offices &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>.</div>
+  <nav aria-label="More"><a href="/locate">Location test</a><a href="/history">Click test</a><a href="/dashboard">Project dashboard</a></nav>
+</div></footer>
+<script src="{{ url_for('static', filename='page.js') }}"></script>
+{% block script %}{% endblock %}
+</body>
+</html>
