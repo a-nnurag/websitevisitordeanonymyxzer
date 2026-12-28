@@ -8,6 +8,14 @@ services:
     envVars:
       - key: BEHIND_PROXY
         value: "1"
+      - key: DATABASE_URL
+        sync: false # the pooled connection string from Neon; without it visits are lost on every restart
+      - key: GOOGLE_CLIENT_ID
+        sync: false # with GOOGLE_CLIENT_SECRET: turns on Google sign-in
+      - key: GOOGLE_CLIENT_SECRET
+        sync: false
+      - key: OWNER_EMAILS
+        sync: false # Google accounts that may add websites, comma separated
       - key: LINK_SECRET
         sync: false # py links.py --new-secret; the same value is needed where you make the links
       - key: DASHBOARD_PASSWORD

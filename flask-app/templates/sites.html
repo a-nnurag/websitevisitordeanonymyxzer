@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+<title>Your websites</title>
+</head>
+<body>
+<main>
+  <h1>See which companies visit your website</h1>
+  {% if problem %}<p class="problem">{{ problem }}</p>{% endif %}
+  {% if not email %}
+    {% if can_sign_in %}<p><a class="button" href="/login/google?as=owner">Sign in with Google</a></p>
+    {% else %}<p>Google sign-in is not set up on this server yet.</p>{% endif %}
+  {% else %}
+  <form method="post" action="/logout"><p>Signed in as {{ email }} <button class="plain">Sign out</button></p></form>
+  <form method="post" action="/sites">
+    <p><label for="domain">Website address</label><br>
+       <input id="domain" name="domain" type="text" placeholder="shop.com" required> <button>Add website</button></p>
+  </form>
+  {% for s in sites %}
+  <h2>{{ s.domain }}</h2>
+  <p><a href="/sites/{{ s.id }}">{{ s.visits }} visit{{ "" if s.visits == 1 else "s" }}</a></p>
+  <p>Paste this line before <code>&lt;/body&gt;</code> on every page:</p>
+  <pre>&lt;script src="{{ base }}/t.js" data-key="{{ s.public_key }}" defer&gt;&lt;/script&gt;</pre>
+  <details><summary>Optional: "Forget me" link and work emails</summary>
+    <p>A link that deletes a visitor's data. Please put it on your privacy page:</p>
+    <pre>&lt;a href="#" onclick="visitorInsights.forget(); return false"&gt;Forget me&lt;/a&gt;</pre>
+    <p>If a visitor types a work email into your own form, this sends only the part after @:</p>
+    <pre>visitorInsights.email(form.email.value)</pre>
+  </details>
+  <form method="post" action="/sites/{{ s.id }}/delete" onsubmit="return confirm('Delete {{ s.domain }} and all its visits?')"><p><button class="plain">Delete website</button></p></form>
+  {% endfor %}
+  {% endif %}
+  <p><a href="/">Back</a></p>
+</main>
+</body>
+</html>

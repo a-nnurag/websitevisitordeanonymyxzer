@@ -116,10 +116,12 @@ def main(csv_paths):
 def update_other_lists():
     """One command refreshes everything, so Render's build command never has to change. A failed list never stops a deploy."""
     import networks  # here, because these modules import this one
+    import office_hosts
     import prefix2org
     jobs = [("network owners", networks.update)]
     if os.environ.get("RENDER"):  # over 100 MB, so not on every run on a laptop: use prefix2org.py --latest there
         jobs.append(("Prefix2Org", lambda: prefix2org.build_latest(rir="APNIC")))
+    jobs.append(("office lines", lambda: office_hosts.run(limit=20, seconds=90)))  # a few now, the rest in the daily update
     for name, job in jobs:
         try:
             print(f"{name}: {job()}")

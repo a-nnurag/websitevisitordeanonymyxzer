@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Visitor dashboard</title>
 <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
@@ -10,20 +11,20 @@
   <h1>Visitor dashboard ({{ visits|length }} visits)</h1>
   <table>
     <thead><tr>
-      <th>Time</th><th>IP / reverse DNS</th><th>Location / ISP / ASN</th><th>Company</th><th>Device location</th><th>Flags</th>
+      <th>Time (UTC)</th><th>IP / reverse DNS</th><th>Location / ISP / ASN</th><th>Company</th><th>Device location</th><th>Flags</th>
       <th>WebRTC IPs</th><th>Fingerprint</th><th>Details</th>
     </tr></thead>
     <tbody>
     {% for v in visits %}{% set i = v.ipinfo %}
     <tr>
       <td>{{ v.time }}<br><small>visit {{ v.id }}</small></td>
-      <td>{{ v.ip }} <small><a href="https://bgp.he.net/ip/{{ v.ipinfo.query or v.ip }}" target="_blank" rel="noreferrer">check</a></small><br><small>{{ v.rdns or "no PTR record" }}</small>
+      <td>{{ v.ip }} <small><a href="https://bgp.he.net/ip/{{ v.public_ip }}" target="_blank" rel="noreferrer">check</a></small><br><small>{{ v.rdns or "no PTR record" }}</small>
           {% if i.note %}<br><small>public: {{ i.query }}</small>{% endif %}</td>
       <td>{% if i.error %}lookup failed: {{ i.error }}{% else %}
           {{ i.city }}, {{ i.regionName }}, {{ i.country }}<br><small>{{ i.isp }} / {{ i.org }}<br>{{ i.as }}</small>{% endif %}
           </td>
       <td>{% for c in v.evidence.ranking %}{% if not loop.first %}<br>{% endif %}<b>{{ c.rank }}. {{ c.company }}</b>
-          <small>({{ c.level }} confidence{% if c.tied %}, tied{% endif %}){% for r in c.reasons %}<br>{{ r }}{% endfor %}</small>
+          <small>({{ c.label }}{% if c.tied %}, tied{% endif %}){% for r in c.reasons %}<br>{{ r }}{% endfor %}</small>
           {% else %}unknown{% endfor %}</td>
       <td>{% set l = v.location %}{% if l %}{{ l.address or "address unknown" }}<br>
           <a href="https://www.openstreetmap.org/?mlat={{ l.lat }}&mlon={{ l.lon }}#map=16/{{ l.lat }}/{{ l.lon }}">{{ "%.5f, %.5f"|format(l.lat, l.lon) }}</a>
@@ -32,8 +33,8 @@
       <td>{% if i.mobile %}mobile {% endif %}{% if i.proxy %}<span class="leak">VPN/proxy</span> {% endif %}{% if i.hosting %}datacenter{% endif %}</td>
       <td>{{ v.webrtc_ips|join(", ") }}
           {% if v.leak %}<br><span class="leak">Extra public IP via WebRTC: {{ v.leak|join(", ") }}</span><br><small>(a real-IP leak if this visitor uses a VPN)</small>{% endif %}</td>
-      <td><code>{{ v.fingerprint }}</code><br><small>{{ v.device_visits }} visit(s) from this device{% if v.visitor_id %}<br>cookie {{ v.visitor_id[:8] }}: {{ v.browser_visits }} visit(s) from this browser{% endif %}
-          {% if v.fp_match %}<br>no cookie; possibly the same browser as {{ v.fp_match.visitor_id[:8] }}{% if v.fp_match.changes %} after one change{% endif %}{% endif %}</small></td>
+      <td><code>{{ v.fingerprint }}</code><br><small>{{ v.device_visits }} visit(s) from this device<br>browser {{ v.browser_id }}: {{ v.browser_visits }} visit(s)
+          {% if v.matched_browser_id %}<br>no cookie; possibly the same browser as {{ v.matched_browser_id }}{% if v.matched_changes %} after one change{% endif %}{% endif %}</small></td>
       <td><details><summary>show</summary>
         <table>
           {% if v.rdap %}<tr><th>IP block (RDAP)</th><td>{{ v.rdap.holder or "holder not kept" }}<br>{{ v.rdap.start }} to {{ v.rdap.end }}, {{ v.rdap.type }}{% if v.rdap.operator and v.rdap.holder %}<br>network operator, not an employer{% endif %}</td></tr>{% endif %}

@@ -4,12 +4,17 @@ from pathlib import Path
 
 import app
 import companies
+import rdap
+import store
+import visits
+import web
+from testing import everything_stored, new_database
 
-app.DB = Path(tempfile.mkdtemp()) / "test.db"
-app.reverse_dns = lambda ip: "host.example"
-app.rdap.fetch = lambda ip: None
-app.forward_confirmed = lambda host, ip: False
-app.ip_info = lambda ip: {"query": "203.0.113.5", "city": "Lucknow", "isp": "TestISP"}
+new_database("test")
+visits.reverse_dns = lambda ip: "host.example"
+rdap.fetch = lambda ip: None
+visits.forward_confirmed = lambda host, ip: False
+visits.ip_info = lambda ip: {"query": "203.0.113.5", "city": "Lucknow", "isp": "TestISP"}
 c = app.app.test_client()
 
 body = {"fingerprint": "abc", "attrs": {"screen": "1920x1080"}, "webrtc_ips": ["8.8.4.4", "x.local", "203.0.113.5"]}
@@ -39,33 +44,28 @@ assert companies.company_for("8.8.8.8", {"a.com": ["8.8.8.0/24"], "b.com": ["8.8
 companies.RANGES = tmp / "ranges.json"
 companies.RANGES.write_text('{"acme.test": ["203.0.113.0/24"]}', encoding="utf-8")
 assert "1. acme.test" in c.get("/dashboard").get_data(as_text=True)
-app.ip_info = lambda ip: {"query": "203.0.113.5", "mobile": True}
+visits.ip_info = lambda ip: {"query": "203.0.113.5", "mobile": True}
 companies.RANGES.write_text('{"acme.test": ["203.0.113.0/24"]}', encoding="utf-8")
-app.DB = tmp / "mobile.db"
+new_database("mobile")
 c.post("/collect", json=body)
 assert "confidence" not in c.get("/dashboard").get_data(as_text=True)  # mobile network: no label
 
 # learned mappings
-import sqlite3
 c = app.app.test_client(use_cookies=False)
-app.DB = tmp / "old.db"
-old = sqlite3.connect(app.DB)  # a database from before the email field must keep working
-old.execute("CREATE TABLE visits (id INTEGER PRIMARY KEY, time TEXT, ip TEXT, rdns TEXT, ipinfo TEXT,"
-            " user_agent TEXT, accept_language TEXT, fingerprint TEXT, attrs TEXT, webrtc_ips TEXT)")
-old.close()
+new_database("learned")
 companies.RANGES = tmp / "none.json"
-app.ip_info = lambda ip: {"query": "203.0.113.7"}
+visits.ip_info = lambda ip: {"query": "203.0.113.7"}
 label = "1. beta.in"
 assert c.post("/collect", json=body).json["domain"] is None
 assert c.post("/collect", json={**body, "email": "a@gmail.com"}).json["domain"] is None
 assert c.post("/collect", json={**body, "email": "priya@beta.in"}).json["domain"] == "beta.in"
 page = c.get("/dashboard").get_data(as_text=True)
 assert "Gave an email at beta.in" in page and label in page and "medium confidence" in page and "priya" not in page
-assert b"priya" not in app.DB.read_bytes()  # the address itself is never stored
+assert "priya" not in everything_stored()  # the address itself is never stored
 c.post("/collect", json={**body, "email": "x@other.io"})
 assert "medium confidence" not in c.get("/dashboard").get_data(as_text=True)  # two domains on one IP: no guess
-app.DB = tmp / "shared.db"
-app.ip_info = lambda ip: {"query": "203.0.113.8", "mobile": True}
+new_database("shared")
+visits.ip_info = lambda ip: {"query": "203.0.113.8", "mobile": True}
 c.post("/collect", json={**body, "email": "priya@beta.in"})
 c.post("/collect", json=body)
 assert "medium confidence" not in c.get("/dashboard").get_data(as_text=True)  # nothing is learned from a mobile address
@@ -76,11 +76,11 @@ page = c.get("/history").get_data(as_text=True)
 assert "history.js" in page and "/collect" not in page and "fetch(" not in page  # the game sends nothing
 
 # device location
-app.DB = tmp / "loc.db"
-app.reverse_geocode = lambda lat, lon: "Test Road, Lucknow"
-app.ip_info = lambda ip: {"query": "203.0.113.9", "lat": 26.9, "lon": 80.9}
-app.OFFICES = tmp / "offices.csv"
-app.OFFICES.write_text("name,lat,lon\nTest College,26.8468,80.9463\n", encoding="utf-8")
+new_database("loc")
+visits.reverse_geocode = lambda lat, lon: "Test Road, Lucknow"
+visits.ip_info = lambda ip: {"query": "203.0.113.9", "lat": 26.9, "lon": 80.9}
+visits.OFFICES = tmp / "offices.csv"
+visits.OFFICES.write_text("name,lat,lon\nTest College,26.8468,80.9463\n", encoding="utf-8")
 fix = {"lat": 26.8467, "lon": 80.9462, "accuracy": 12}
 r = c.post("/collect", json={**body, "location": fix})
 assert r.json["location"]["source"] == "likely GPS" and r.json["location"]["address"] == "Test Road, Lucknow"
@@ -88,14 +88,14 @@ page = c.get("/dashboard").get_data(as_text=True)
 assert "At office: Test College" in page and "km from the IP guess" in page and "Test Road" in page
 for bad in (None, "x", {}, {"lat": "nan", "lon": 1, "accuracy": 1}, {"lat": 91, "lon": 1, "accuracy": 1}, {"lat": 10 ** 400, "lon": 1, "accuracy": 1}):
     assert c.post("/collect", json={**body, "location": bad}).json["location"] is None, bad
-assert app.nearby_office({"lat": 26.8467, "lon": 80.9462, "accuracy": 5000}) is None  # too coarse to claim
+assert visits.nearby_office({"lat": 26.8467, "lon": 80.9462, "accuracy": 5000}) is None  # too coarse to claim
 assert c.post("/collect", json={**body, "attrs": {"x": "A" * 6000}}).status_code == 200
 assert c.post("/collect", json={**body, "attrs": "junk"}).status_code == 200
 assert c.get("/dashboard").status_code == 200  # oversized or odd attrs no longer break it
 
 # cookie
-app.DB = tmp / "cookie.db"
-app.ip_info = lambda ip: {"query": "203.0.113.10"}
+new_database("cookie")
+visits.ip_info = lambda ip: {"query": "203.0.113.10"}
 me, other = app.app.test_client(), app.app.test_client()
 r = me.post("/collect", json=body)
 cookie = r.headers["Set-Cookie"]
@@ -107,13 +107,13 @@ forged = app.app.test_client(use_cookies=False).post("/collect", json=body, head
 assert "script" not in forged.headers["Set-Cookie"]
 assert me.post("/forget").status_code == 204
 assert "delta.in" not in me.get("/dashboard").get_data(as_text=True)
-with app.db() as con:
-    assert con.execute("SELECT COUNT(*) FROM visits").fetchone()[0] == 2  # only my rows were deleted
+with store.connect() as con:
+    assert con.one("SELECT COUNT(*) AS n FROM visits")["n"] == 2  # only my rows were deleted
 
 # visitor IP behind Render's proxies
 import os
-app.hits.clear()
-app.DB = tmp / "proxy.db"
+web.hits.clear()
+new_database("proxy")
 os.environ["BEHIND_PROXY"] = "1"
 def seen_ip(**headers):
     return c.post("/collect", json=body, headers={k.replace("_", "-"): v for k, v in headers.items()},
@@ -125,19 +125,19 @@ assert seen_ip(X_Forwarded_For="junk, ") == "10.0.0.7" and seen_ip() == "10.0.0.
 del os.environ["BEHIND_PROXY"]
 
 # blank fingerprints are not the same device, and null fields don't crash
-app.DB = tmp / "blank.db"
+new_database("blank")
 for blank in ("", None):
     r = c.post("/collect", json={"fingerprint": blank, "webrtc_ips": None})
     assert r.status_code == 200 and r.json["visits_by_this_device"] == 1
 assert "2 visit(s) from this device" not in c.get("/dashboard").get_data(as_text=True)
 
 # rate limit, per IP
-app.hits.clear()
-app.time.monotonic = lambda: 1000.0  # freeze the clock so the minute can't roll over mid-test
+web.hits.clear()
+web.time.monotonic = lambda: 1000.0  # freeze the clock so the minute can't roll over mid-test
 codes = [c.post("/collect", json=body).status_code for _ in range(31)]
 assert codes == [200] * 30 + [429]
 assert c.post("/collect", json=body, environ_base={"REMOTE_ADDR": "192.168.1.20"}).status_code == 200
-app.time.monotonic = lambda: 1060.0
+web.time.monotonic = lambda: 1060.0
 assert c.post("/collect", json=body).status_code == 200  # next minute
 
 print("all tests passed")

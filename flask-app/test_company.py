@@ -2,7 +2,6 @@
 import io
 import json
 import os
-import sqlite3
 import tempfile
 import urllib.error
 from pathlib import Path
@@ -17,6 +16,10 @@ import networks
 import office
 import prefix2org
 import rdap
+import store
+import visits
+import web
+from testing import everything_stored, new_database
 
 tmp = Path(tempfile.mkdtemp())
 
@@ -71,15 +74,16 @@ except ValueError:
     assert networks.lookup("203.0.114.9")  # yesterday's list survives
 # daily update: only when a day old, once at a time, and a failure is retried after an hour
 ran = []
+networks.office_hosts.run = lambda: ran.append("offices")
 networks.update, networks.companies.main = lambda: ran.append("net"), lambda args: 1 / 0
 assert networks.refresh_if_old() is None
 os.utime(networks.DB, (1, 1))
 worker = networks.refresh_if_old()
 worker.join()
-assert ran == ["net"] and not networks._state["running"] and networks.refresh_if_old() is None
+assert ran == ["net", "offices"] and not networks._state["running"] and networks.refresh_if_old() is None
 networks._state["last_try"] = 0
 networks.refresh_if_old().join()
-assert ran == ["net", "net"]
+assert ran == ["net", "offices"] * 2
 networks.DB = tmp / "no-networks.db"
 from datetime import date
 assert prefix2org.recent_months(date(2026, 2, 5)) == [(2026, 2), (2026, 1), (2025, 12), (2025, 11)]
@@ -146,26 +150,34 @@ rdap.get_json = fake_get
 assert rdap.server_for("49.36.1.5") == "https://rdap.apnic.net/" and rdap.server_for("63.80.52.9") == "https://rdap.arin.net/registry/"
 assert rdap.server_for("8.8.8.8") == rdap.FALLBACK
 assert rdap.fetch("49.36.1.5")["holder"] == "Acme Technologies Pvt Ltd" and asked[-1] == "https://rdap.apnic.net/ip/49.36.1.5"
-con = sqlite3.connect(":memory:")
+def open_new(name):
+    """A connection kept open over several lines (normally: with store.connect() as con)."""
+    new_database(name)
+    with store.connect():
+        pass  # creates the tables
+    return store._open(os.environ.get("DATABASE_URL"))
+
+
+con = open_new("rdap1")
 asked.clear()
 rdap.lookup(con, "49.36.1.5"); rdap.lookup(con, "49.36.1.60")
 assert len(asked) == 1  # same office block: one request
 isp = {**apnic, "startAddress": "49.36.0.0", "endAddress": "49.36.255.255", "remarks": [{"title": "description", "description": ["Reliance Jio Infocomm Limited"]}]}
-con = sqlite3.connect(":memory:")
+con = open_new("rdap2")
 rdap.get_json = lambda url, timeout=4: isp
 assert rdap.lookup(con, "49.36.9.9")["operator"]
 rdap.get_json = fake_get
 assert rdap.lookup(con, "49.36.1.5")["holder"] == "Acme Technologies Pvt Ltd"  # an ISP's answer must not hide the office inside its block
 rdap.forget(con, ["49.36.1.5"])
-assert con.execute("SELECT COUNT(*) FROM rdap_cache").fetchone()[0] == 1
+assert con.one("SELECT COUNT(*) AS n FROM rdap_cache")["n"] == 1
 def fail(code):
     def get(url, timeout=4):
         asked.append(url)
         raise urllib.error.HTTPError(url, code, "", {}, io.BytesIO())
     return get
-con = sqlite3.connect(":memory:")
+con = open_new("rdap3")
 rdap.get_json = fail(500)
-assert rdap.lookup(con, "49.1.1.1") is None and con.execute("SELECT COUNT(*) FROM rdap_cache").fetchone()[0] == 0  # failures aren't cached
+assert rdap.lookup(con, "49.1.1.1") is None and con.one("SELECT COUNT(*) AS n FROM rdap_cache")["n"] == 0  # failures aren't cached
 rdap.get_json = fail(404)
 assert rdap.lookup(con, "49.1.1.1") == {}
 rdap.get_json = fail(429)
@@ -201,16 +213,16 @@ else:
 assert prefix2org.lookup("49.36.1.5", tmp / "missing.db") is None
 
 # ---- all of it through the web app
-app.DB = tmp / "app.db"
-app.OFFICES = tmp / "none.csv"
+new_database("app")
+visits.OFFICES = tmp / "none.csv"
 companies.RANGES, companies.LIST = tmp / "none.json", tmp / "list.txt"
 companies.LIST.write_text("acme.in\nbeta.in\n", encoding="utf-8")
 prefix2org.DB = tmp / "none.db"
-app.RATE_LIMIT = 1000
-app.reverse_dns = lambda ip: None
-app.reverse_geocode = lambda lat, lon: None
+web.RATE_LIMIT = 1000
+visits.reverse_dns = lambda ip: None
+visits.reverse_geocode = lambda lat, lon: None
 public = {"query": "49.36.1.5"}
-app.ip_info = lambda ip: dict(public)
+visits.ip_info = lambda ip: dict(public)
 rdap.get_json = fake_get
 rdap.fetch_calls = 0
 os.environ["LINK_SECRET"] = SECRET
@@ -221,7 +233,7 @@ page = lambda: new().get("/dashboard").get_data(as_text=True)
 r = post(new())
 assert r["company"]["company"] == "Acme Technologies Pvt Ltd" and r["company"]["level"] == "medium", r["company"]
 assert "1. Acme Technologies Pvt Ltd" in page() and "(RDAP)" in page()
-assert "Priya" not in page() and b"Priya" not in app.DB.read_bytes()
+assert "Priya" not in page() and "Priya" not in everything_stored()
 r = post(new(), link=links.make("beta.in", 1, SECRET))
 assert r["link_domain"] == "beta.in" and r["company"]["company"] == "beta.in" and r["company"]["level"] == "high"
 assert "1. beta.in" in page()
@@ -229,36 +241,38 @@ assert post(new(), link="beta.in_99999999999_" + "0" * 32)["link_domain"] is Non
 assert post(new(), link={"x": 1})["link_domain"] is None
 
 # reverse DNS counts only when the name points back
-app.DB, app.rdap.fetch = tmp / "rdns.db", lambda ip: None
-app.reverse_dns = lambda ip: "vpn.acme.in"
-app.forward_confirmed = lambda host, ip: False
+new_database("rdns")
+rdap.fetch = lambda ip: None
+visits.reverse_dns = lambda ip: "vpn.acme.in"
+visits.forward_confirmed = lambda host, ip: False
 assert post(new())["company"]["company"] is None  # a faked PTR record
-app.forward_confirmed = lambda host, ip: True
+visits.forward_confirmed = lambda host, ip: True
 assert post(new())["company"]["company"] == "acme.in"
-app.reverse_dns = lambda ip: "vpn.notacme.in"
+visits.reverse_dns = lambda ip: "vpn.notacme.in"
 assert post(new())["company"]["company"] is None
 
 # VPN, cloud and mobile addresses are never looked up or used
-app.DB = tmp / "vpn.db"
+new_database("vpn")
 calls = []
-app.rdap.fetch = lambda ip: calls.append(ip)
+rdap.fetch = lambda ip: calls.append(ip)
 for flag in ("proxy", "hosting", "mobile"):
-    app.ip_info = lambda ip, flag=flag: {**public, flag: True}
+    visits.ip_info = lambda ip, flag=flag: {**public, flag: True}
     assert post(new())["company"]["company"] is None
 assert not calls
-app.ip_info = lambda ip: dict(public)
+visits.ip_info = lambda ip: dict(public)
 
 # the network owner is a weak clue that the stronger registry clue outranks
-app.DB, networks.DB = tmp / "asn.db", tmp / "networks.db"
-app.ip_info = lambda ip: {**public, "query": "203.0.114.9"}
-app.rdap.fetch = lambda ip: None
+new_database("asn")
+networks.DB = tmp / "networks.db"
+visits.ip_info = lambda ip: {**public, "query": "203.0.114.9"}
+rdap.fetch = lambda ip: None
 r = post(new())["company"]
 assert r["ranking"][0]["company"] == "Acme Technologies, Pvt Ltd" and r["level"] == "low" and "AS64501" in r["reasons"][0]
 assert "Network owner (ASN)" in page() and "IPLocate.io" in page()
-app.ip_info = lambda ip: {**public, "query": "203.0.116.9"}
+visits.ip_info = lambda ip: {**public, "query": "203.0.116.9"}
 assert not post(new())["company"]["ranking"]  # an ISP
 networks.DB = tmp / "no-networks.db"
-app.ip_info = lambda ip: dict(public)
+visits.ip_info = lambda ip: dict(public)
 
 # location at an office: working hours only, one organisation only
 from datetime import datetime, timezone
@@ -291,31 +305,32 @@ def busy(lat, lon):
 office.fetch = busy
 assert office.lookup(fix, IST, now=at(28, 5)) is None
 office.fetch = fake
-app.DB, app.reverse_geocode, app.OFFICES = tmp / "office.db", lambda lat, lon: None, tmp / "no-offices.csv"
-app.rdap.fetch = lambda ip: None
-app.ip_info = lambda ip: {**public, "mobile": True}  # works on mobile data, unlike the IP clues
+new_database("office")
+visits.reverse_geocode, visits.OFFICES = lambda lat, lon: None, tmp / "no-offices.csv"
+rdap.fetch = lambda ip: None
+visits.ip_info = lambda ip: {**public, "mobile": True}  # works on mobile data, unlike the IP clues
 office.working_hours = lambda zone, now=None: True
 me = new()
 r = post(me, location=fix, attrs={"timezone": IST})["company"]
 assert r["company"] == "Acme" and r["level"] == "low" and "working hours" in r["reasons"][0]
 for n in (1, 2):
-    with app.db() as con:
+    with store.connect() as con:
         con.execute("UPDATE visits SET time = ? WHERE id = ?", (f"2026-12-0{n}T11:00:00", n))
     r = post(me, location=fix, attrs={"timezone": IST})["company"]
 assert r["level"] == "medium" and "3 different days" in r["reasons"][0]
 assert not post(new(), attrs={"timezone": IST})["company"]["ranking"]  # location not shared
-app.ip_info = lambda ip: dict(public)
+visits.ip_info = lambda ip: dict(public)
 
 # what someone else typed is shown on the dashboard, never to another visitor
-app.DB = tmp / "leak.db"
-app.reverse_dns = lambda ip: None
+new_database("leak")
+visits.reverse_dns = lambda ip: None
 post(new(), email="a@beta.in")
 r = post(new())
 assert r["company"]["company"] is None and "beta.in" not in json.dumps(r)
 assert "1. beta.in" in page()
 
 # no cookie: recognised by fingerprint, shown as "possibly", and gone after Forget me
-app.DB = tmp / "fp.db"
+new_database("fp")
 me = new()
 first = post(me, attrs=F)
 assert not first["recognised_without_cookie"] and not post(me, attrs=F)["recognised_without_cookie"]  # the cookie is enough
@@ -324,32 +339,32 @@ assert again["recognised_without_cookie"] and again["visits_by_this_browser"] ==
 assert "possibly the same browser as" in page() and "after one change" in page()
 assert me.post("/forget").status_code == 204
 assert "possibly the same browser as" not in page()
-app.DB = tmp / "fp2.db"
+new_database("fp2")
 me = new()
 post(me, attrs=F)
 me.post("/forget")
 assert not post(new(), attrs=F)["recognised_without_cookie"]  # Forget me means forgotten
-app.rdap.fetch = lambda ip: {**got}
-app.DB = tmp / "forget.db"
+rdap.fetch = lambda ip: {**got}
+new_database("forget")
 me = new()
 post(me)
-with app.db() as con:
-    assert con.execute("SELECT COUNT(*) FROM rdap_cache").fetchone()[0] == 1
+with store.connect() as con:
+    assert con.one("SELECT COUNT(*) AS n FROM rdap_cache")["n"] == 1
 me.post("/forget")
-with app.db() as con:
-    assert con.execute("SELECT COUNT(*) FROM rdap_cache").fetchone()[0] == 0  # the cached lookup of my IP too
+with store.connect() as con:
+    assert con.one("SELECT COUNT(*) AS n FROM rdap_cache")["n"] == 0  # the cached lookup of my IP too
 
 # a slow DNS server doesn't hold the page up
 import time
-app.DB = tmp / "slow.db"
-app.reverse_dns = lambda ip: time.sleep(12)
+new_database("slow")
+visits.reverse_dns = lambda ip: time.sleep(12)
 began = time.monotonic()
 assert post(new())["rdns"] is None and time.monotonic() - began < 11
-app.reverse_dns = lambda ip: None
+visits.reverse_dns = lambda ip: None
 
 # ---- evaluation
-app.DB = tmp / "eval.db"
-app.rdap.fetch = lambda ip: {**got}
+new_database("eval")
+rdap.fetch = lambda ip: {**got}
 post(new()); post(new(), email="x@acme.in"); post(new(), email="y@wrong.com")
 (tmp / "truth.csv").write_text("visit,company,aliases\n1,acme.in,Acme Technologies Pvt Ltd\n2,acme.in,\n3,none,\n99,acme.in,\n", encoding="utf-8")
 truth = evaluate.read_truth(tmp / "truth.csv")

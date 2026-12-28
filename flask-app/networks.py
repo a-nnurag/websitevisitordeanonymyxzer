@@ -25,6 +25,7 @@ from pathlib import Path
 
 import companies
 import evidence
+import office_hosts
 from rdap import ip_key
 
 URL = "https://github.com/iplocate/ip-address-databases/raw/refs/heads/main/ip-to-asn/ip-to-asn.csv.zip"
@@ -128,7 +129,8 @@ def refresh_if_old():
 
 def _refresh():
     try:
-        for name, job in (("network list", update), ("company list", lambda: companies.main([]))):
+        for name, job in (("network list", update), ("company list", lambda: companies.main([])),
+                          ("office lines", office_hosts.run)):
             try:
                 print(f"daily update, {name}: {job() or 'done'}", flush=True)
             except Exception as e:  # keep yesterday's data; a visitor must never see this

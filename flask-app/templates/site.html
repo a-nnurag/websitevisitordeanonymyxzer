@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+<title>{{ site.domain }}: visits</title>
+</head>
+<body>
+<main>
+  <h1>{{ site.domain }}</h1>
+  <p>{{ visits|length }} latest visits, {{ known }} with a company. Visitors who did not accept are not counted.</p>
+  <div class="scroll"><table>
+    <thead><tr><th>Time (UTC)</th><th>Company</th><th>Page</th><th>Came from</th><th>City / provider</th></tr></thead>
+    <tbody>
+    {% for v in visits %}
+    <tr>
+      <td>{{ v.time|replace("T", " ") }}<br><small>browser {{ v.browser_id }}</small></td>
+      <td>{% for c in v.evidence.ranking %}{% if not loop.first %}<br>{% endif %}<b>{{ c.rank }}. {{ c.company }}</b>
+          <small>({{ c.label }}{% if c.tied %}, tied{% endif %}){% for r in c.reasons %}<br>{{ r }}{% endfor %}</small>
+          {% else %}unknown{% endfor %}</td>
+      <td>{{ v.page }}</td>
+      <td>{{ v.referrer or "directly" }}</td>
+      <td>{{ v.ipinfo.city or "-" }}<br><small>{{ v.ipinfo.isp or "" }}</small></td>
+    </tr>
+    {% else %}
+    <tr><td colspan="5">No visits yet. Paste the line into your website, open it and click Accept.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  <p><a href="/sites">All websites</a></p>
+  <p><small>IP address data powered by <a href="https://www.iplocate.io">IPLocate.io</a></small></p>
+</main>
+</body>
+</html>

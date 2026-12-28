@@ -16,13 +16,16 @@
      On weekdays from 9:00 to 19:00 we also use it to guess which office or college you are at. We read it once, when you click, never in the background.
      We look up who your IP address is registered to in public records and, if the link you followed was made for a company, note which one.
      If you have no cookie from us, we compare your browser with earlier visits to see whether it can be recognised anyway.
+     If you name your company, by email, link or Google sign-in, we remember it for this IP address for 20 days, here and for other websites that use this service.
+     Everything is deleted after 90 days (<a href="/privacy">details</a>).
      It also loads Snitcher, a commercial visitor-identification service, so the results can be compared.
      Nothing is collected until you click the button.</p>
   <p><label for="email">Work or college email (optional)</label><br>
      <input id="email" type="email" autocomplete="off"><br>
-     <small>We keep only the part after @, and may show it next to other visits from the same network.</small></p>
+     <small>We keep only the part after @.</small></p>
   <button id="go">I agree, show me</button>
   <p><button id="forget">Forget me</button> <small>Deletes our cookie and this browser's visits (not what Snitcher holds).</small></p>
+  <p><a href="/sites">Use this on your own website</a></p>
   <p><a href="/locate">Compare location sources and Bluetooth on your own device</a> (nothing stored)</p>
   <p><a href="/history">Can your clicks give you away? Try it with invented people</a> (nothing stored)</p>
   <p><small>IP address data powered by <a href="https://www.iplocate.io">IPLocate.io</a>. Offices &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a></small></p>
@@ -30,6 +33,7 @@
   <section id="out" hidden>
     <h2>What we learned</h2>
     <table id="results"></table>
+    <p><a id="confirm" class="button" href="/me">Is this right? Confirm your company</a></p>
     <h2>How to protect yourself</h2>
     <ul>
       <li><b>IP address / ISP / location:</b> use a VPN or Tor. A website always sees the IP it talks to.</li>
@@ -177,7 +181,7 @@ document.getElementById("go").onclick = async e => {
   const ranking = s.company.ranking;
   if (!ranking.length) row("Company guess", "unknown");
   for (const c of ranking) {
-    row(`Company guess ${c.rank}`, `${c.company} (${c.level} confidence${c.tied ? ", tied" : ""})`);
+    row(`Company guess ${c.rank}`, `${c.company} (${c.label}${c.tied ? ", tied" : ""})`);
     for (const reason of c.reasons) row("  because", reason);
   }
   row("Browser fingerprint", fingerprint);

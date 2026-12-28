@@ -7,6 +7,9 @@
      13,none,                      (someone at home: the right answer is "unknown")
 3. py evaluate.py            or: py evaluate.py truth.csv --csv results.csv
 
+Or let the visitors who signed in with a company Google account be the truth, with no file to write:
+     py evaluate.py --signed-in
+
 Coverage = visits that got an answer / visits from a company. Precision = right answers / answers given.
 Clues the visitor typed themselves (email) are right almost by definition, so judge the method on "IP only".
 """
@@ -17,9 +20,9 @@ import sys
 import app
 import evidence
 
-KINDS = {"link": "Signed link", "email": "Typed email", "cookie": "Same browser", "office": "Location at office", "rdns": "Reverse DNS",
-         "registry": "RDAP / Prefix2Org", "learned": "Learned from IP", "network": "Network owner (ASN)", "dns": "DNS and SPF ranges"}
-FROM_IP = ("rdns", "registry", "learned", "network", "dns")
+KINDS = {"google": "Google sign-in", "google_email": "Google email", "named": "Typed company", "link": "Signed link", "email": "Typed email", "cookie": "Same browser", "office": "Location at office", "rdns": "Reverse DNS",
+         "registry": "RDAP / Prefix2Org", "learned": "Learned from IP", "hostname": "Office trick", "network": "Network owner (ASN)", "dns": "DNS and SPF ranges"}
+FROM_IP = ("rdns", "registry", "learned", "hostname", "network", "dns")
 
 
 def read_truth(path):
@@ -37,6 +40,11 @@ def read_truth(path):
     return truth
 
 
+def signed_in(visits):
+    """Google confirmed the company of these visitors, so the other clues can be checked against it."""
+    return {v["id"]: [c["company"]] for v in visits for c in v["claims"] if c["source"] == "google"}
+
+
 def score(answers, truth):
     """answers: {visit: company or None}"""
     given = {v: a for v, a in answers.items() if a}
@@ -52,7 +60,7 @@ def evaluate(visits, truth):
     truth = {v: truth[v] for v in visits}
     pick = lambda kinds: {v: evidence.decide([c for c in clues if c["kind"] in kinds])["company"] for v, clues in visits.items()}
     table = [(label, score(pick((kind,)), truth)) for kind, label in KINDS.items()]
-    table += [("IP only (last five)", score(pick(FROM_IP), truth)), ("Everything", score(pick(tuple(KINDS)), truth))]
+    table += [("IP only (last six)", score(pick(FROM_IP), truth)), ("Everything", score(pick(tuple(KINDS)), truth))]
     return table, len(truth)
 
 
@@ -60,12 +68,14 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("truth", nargs="?", default="truth.csv")
     p.add_argument("--csv", help="also save the table here")
+    p.add_argument("--signed-in", action="store_true", help="use Google sign-ins as the truth instead of a file")
     a = p.parse_args()
+    visits = app.load_visits()
     try:
-        truth = read_truth(a.truth)
+        truth = signed_in(visits) if a.signed_in else read_truth(a.truth)
     except FileNotFoundError:
         sys.exit(f"{a.truth} not found\n{__doc__}")
-    table, used = evaluate(app.load_visits(), truth)
+    table, used = evaluate(visits, truth)
     if used < len(truth):
         print(f"{len(truth) - used} visit(s) in {a.truth} are not in the database, so they were left out")
     percent = lambda x: "-" if x is None else f"{x:.0%}"

@@ -2,10 +2,11 @@
 
 Each check produces clue(company, level, reason). The strongest level wins; if clues at that level name different
 companies there is no single answer, only a ranking of the candidates. The levels are starting guesses: measure them with evaluate.py.
+"verified" is only for a company that Google itself confirmed at sign-in.
 """
 import re
 
-LEVELS = {"high": 3, "medium": 2, "low": 1}
+LEVELS = {"verified": 4, "high": 3, "medium": 2, "low": 1}
 
 LEGAL = set("ltd limited pvt private llp llc inc incorporated corp corporation co company plc gmbh ag sa bv pte pty "
             "opc the and of".split())
@@ -77,7 +78,7 @@ def clue(company, level, kind, reason):
 def rank(clues, top=3):
     """The likeliest companies, best first. Highest confidence wins, then the number of clues that agree.
 
-    -> [{rank, company, level, reasons, tied}]; tied = another company has exactly the same strength, so the order is arbitrary.
+    -> [{rank, company, level, label, reasons, tied}]; tied = another company has exactly the same strength, so the order is arbitrary.
     """
     groups = []
     for c in sorted(clues, key=lambda c: -LEVELS[c["level"]]):  # stable: equal clues keep their order
@@ -88,7 +89,8 @@ def rank(clues, top=3):
             groups.append([c])
     strength = lambda g: (LEVELS[g[0]["level"]], len(g))
     groups.sort(key=strength, reverse=True)
-    return [{"rank": n, "company": g[0]["company"], "level": g[0]["level"], "reasons": [c["reason"] for c in g],
+    return [{"rank": n, "company": g[0]["company"], "level": g[0]["level"],
+             "label": "verified" if g[0]["level"] == "verified" else f"{g[0]['level']} confidence", "reasons": [c["reason"] for c in g],
              "tied": sum(strength(x) == strength(g) for x in groups) > 1} for n, g in enumerate(groups[:top], 1)]
 
 

@@ -4,17 +4,69 @@ A computer networks college project that shows what a website can learn about a 
 
 ## Run
 
-```powershell
-pip install flask
-python app.py
+```
+pip install -r requirements.txt
+python3 app.py
 ```
 
 - Visitor page: http://localhost:5000 (classmates on the same Wi-Fi use `http://<your-LAN-IP>:5000`. Find your IP with `ipconfig`. You may need to allow Python through Windows Firewall.)
 - Dashboard: http://localhost:5000/dashboard (only opens on the computer running the server, because the data is personal)
-- Tests: `python test_app.py` and `python test_company.py` (no network needed; the Prefix2Org build test also needs `pip install pyarrow`)
+- Tests: `test_app.py`, `test_company.py`, `test_sites.py` and `test_history.py` (no network needed). They use SQLite; to run them on Postgres set `TEST_DATABASE_URL`, never to the real database.
 - Location demo: http://localhost:5000/locate compares the IP-based guess with the browser's GPS/Wi-Fi fix and reverse-geocodes the best fix into a street address via OpenStreetMap Nominatim (button click plus browser permission prompt). It needs HTTPS, so test on a phone through ngrok.
 - ngrok (HTTPS link for phones): run `python app.py`, then in a second terminal `ngrok http 5000` and open the `https://....ngrok-free.app` URL, for example `/locate`. One-time setup: `ngrok config add-authtoken <token>` from dashboard.ngrok.com. Real visitor IPs are read from `X-Forwarded-For`, and `/dashboard` stays blocked for tunnelled requests, so open it on the laptop at `http://localhost:5000/dashboard`.
-- Render: `render.yaml` sets the build (installs packages, then runs `companies.py` so company matching works), start command (`gunicorn app:app --bind 0.0.0.0:$PORT`) and `BEHIND_PROXY=1`, which makes `app.py` read the visitor's IP from the headers Render's edge sets (never set it on a server exposed directly, where visitors could fake them). `/collect` accepts 30 posts per minute per IP. Set `DASHBOARD_PASSWORD` in the Render dashboard (Environment tab) and open `/dashboard` over HTTPS: the browser asks for a login (any username, that password). Without the variable `/dashboard` is blocked for everyone except the server's own machine. The disk is ephemeral, so `visits.db` resets on every deploy or restart.
+- Render: `render.yaml` sets the build (installs packages, then runs `companies.py` so company matching works), start command (`gunicorn app:app --bind 0.0.0.0:$PORT`) and `BEHIND_PROXY=1`, which makes `app.py` read the visitor's IP from the headers Render's edge sets (never set it on a server exposed directly, where visitors could fake them). `/collect` accepts 30 posts per minute per IP. Set `DASHBOARD_PASSWORD` in the Render dashboard (Environment tab) and open `/dashboard` over HTTPS: the browser asks for a login (any username, that password). Without the variable `/dashboard` is blocked for everyone except the server's own machine. The disk is ephemeral, so without `DATABASE_URL` all visits are lost on every deploy or restart.
+
+## Settings (all optional)
+
+Enter them on Render under Environment, never in the code.
+
+| Setting | What it turns on |
+|---|---|
+| `DATABASE_URL` | Permanent storage. Make a free project on neon.com and copy the **pooled** connection string (the host contains `-pooler`). |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Google sign-in. In the Google Cloud console: Google Auth Platform, create a client of type "Web application", and add the redirect addresses `https://YOUR-APP.onrender.com/login/google/callback` and `http://localhost:5000/login/google/callback`. Choose the audience "External". We ask only for the email address, so any Google user can sign in without the app being published or verified. |
+| `OWNER_EMAILS` | Google accounts that may add websites, comma separated. Without it nobody can. |
+| `PUBLIC_URL` | Your address, if it is not the Render one (ngrok or your own domain). |
+
+## How the code is organised
+
+| File | Job |
+|---|---|
+| `app.py` | Our own pages |
+| `sites.py`, `static/t.js` | Other websites that use the script |
+| `visits.py` | Looks a visit up and turns it into clues |
+| `evidence.py` | Combines the clues into a ranking |
+| `store.py` | Every table and query |
+| `google_login.py` | Sign in with Google |
+| `office_hosts.py` | The office trick |
+| `web.py` | Visitor IP, rate limit, small request helpers |
+
+## Database
+
+`owners -> sites -> browsers -> visits -> claims`, plus `ip_links`. A **browser** is one cookie on one site. A **claim** is a company someone named. An **ip_link** says "this address is probably Acme" and expires: after 20 days when learned from a person, after 35 when found by the office trick. Clues are worked out when a visit is shown, not stored, so a better rule also improves old visits. Visits are deleted after 90 days. "Forget me" deletes the browser row, and its visits, claims and links go with it.
+
+## Google sign-in
+
+The visitor clicks "Confirm your company" and signs in. A Google Workspace account carries the organisation's domain in the `hd` field, which Google itself vouches for, so that company is shown as **verified**. For visitors we keep the company only, not the name, address or Google ID. A Gmail address shows no company; those visitors can type one. For website owners we keep the email address and Google ID, to know whose websites are whose.
+
+`python3 evaluate.py --signed-in` uses the signed-in visits as the truth and shows how often each other clue was right.
+
+## The script for other websites
+
+Open `/sites`, sign in, add a website and paste the line it shows:
+
+```html
+<script src="https://YOUR-APP.onrender.com/t.js" data-key="pk_..." defer></script>
+```
+
+It asks first. Before "Accept" it stores and sends nothing, and it stays silent in browsers that send Global Privacy Control. Then it sends the page path, the name of the previous website and a random ID from a cookie of that website, so nobody is followed from one website to another. The owner sees time, company, page and city, not the IP address. The server accepts data only from the registered domain (the browser's `Origin` header); a program can fake that header, so treat the numbers as estimates. To try it, add the website `localhost`, save the line in an `index.html` and run `python3 -m http.server 8000` in that folder.
+
+## The office trick
+
+Small companies use ordinary Airtel or Jio lines, so the registry shows only the ISP. But an office often runs one machine that staff reach from outside, such as `erp.acme.in`. `office_hosts.py` finds those names in public certificate logs, looks up their addresses and drops the ones on clouds and hosting companies. What is left is probably the office line, and everyone browsing from that office shares it. It never connects to the company's machines.
+
+- `python3 office_hosts.py --domain acme.in` shows each step for one company
+- `python3 office_hosts.py` checks the next 100 in `companies.txt`; the daily update does the same
+- `python3 office_hosts.py --report` shows how many companies have such a line
 
 ## Which company is the visitor from?
 
@@ -22,13 +74,17 @@ Every check gives a clue: a company, a confidence and a reason. `evidence.py` gr
 
 | Clue | Confidence | Code | Weak point |
 |---|---|---|---|
+| Google sign-in, account managed by the company | verified | `google_login.py` | Needs a click; only companies on Google Workspace |
+| Google sign-in, other company email | high | `google_login.py` | The company does not manage the account |
 | Signed link | high | `links.py` | The link can be forwarded |
 | Email typed on the page | high | `app.py` | Not verified, anyone can type any domain |
+| Company name typed | medium | `app.py` | Not verified |
+| Office trick: a company hostname on the same line | low; medium with 2 names | `office_hosts.py` | Few offices have one; the name can be old |
 | Same browser gave an email or used a link before | high | `vid` cookie | Shared computers |
 | Location shared at one named office or college, weekdays 9:00-19:00 | low; medium after 3 different days | `office.py` | Many offices are not on the map; shared buildings give no answer |
-| Reverse DNS name in `companies.txt` that also points back to the IP | medium | `app.py` | Few companies set one |
+| Reverse DNS name in `companies.txt` that also points back to the IP | medium | `visits.py` | Few companies set one |
 | Registered holder of the IP block | medium | `rdap.py`, `prefix2org.py` | Registry records can be old; small offices often appear under their ISP |
-| Someone else gave an email from this IP | medium | `app.py` | Shared offices |
+| Someone else named a company from this IP | medium | `visits.py` | Shared offices |
 | Organisation that runs the network (ASN) | low | `networks.py` | Only organisations with their own network; a small ISP can slip through |
 | IP in a range published in DNS | low | `companies.py` | Often a mail server |
 
@@ -54,7 +110,7 @@ VPN, cloud and mobile addresses only use the clues that do not come from the IP:
 
 ## Learned mappings
 
-The home page has an optional work/college email field. Only the domain is stored (never the address; Gmail and other free providers are ignored). For 30 days that domain is a medium-confidence clue on other visits from the same public IP, unless the IP is mobile, VPN or datacentre, or two different domains have been seen on it. The address is not verified, so anyone can type any domain.
+The home page has an optional work/college email field. Only the domain is stored (never the address; Gmail and other free providers are ignored). For 20 days that domain is a medium-confidence clue on other visits from the same public IP, unless the IP is mobile, VPN or datacentre, or two different domains have been seen on it. The same is learned from a Google sign-in, and the websites that use the script share it. The visitor is never told what others typed.
 
 ## Cookie
 
@@ -86,7 +142,7 @@ Demo idea: visit once normally, then turn on a VPN and visit again. The IP and I
 Wireshark idea: capture while clicking the button, then filter with `dns`, `tcp.port == 5000` or `stun` to show the packets for each step.
 
 ## Ethics
-Only collect data after consent (the page asks first), and only from people who agreed. Delete `visits.db` after the demo.
+Only collect data after consent (the page asks first), and only from people who agreed. Delete `visitors.db` after the demo.
 
 ## Can a browsing history reveal who you are? (simulation)
 

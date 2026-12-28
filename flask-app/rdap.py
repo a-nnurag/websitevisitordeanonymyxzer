@@ -100,10 +100,6 @@ def fetch(ip):
         return None
 
 
-def create_table(con):
-    con.execute("CREATE TABLE IF NOT EXISTS rdap_cache (start TEXT, end TEXT, saved TEXT, data TEXT, PRIMARY KEY (start, end))")
-
-
 def reusable(found):
     """Only a small block held by a non-operator is one organisation throughout. A big or ISP block can contain
     smaller registered blocks, so its answer is true for the address we asked about and no other."""
@@ -111,27 +107,26 @@ def reusable(found):
 
 
 def lookup(con, ip):
-    """Cached fetch()."""
-    create_table(con)
+    """Cached fetch(). con comes from store.connect()."""
     key, now = ip_key(ip), datetime.now()
     cutoff = (now - timedelta(days=CACHE_DAYS)).isoformat(timespec="seconds")
     con.execute("DELETE FROM rdap_cache WHERE saved < ?", (cutoff,))
-    hit = con.execute("SELECT data FROM rdap_cache WHERE start <= ? AND end >= ? ORDER BY start DESC, end LIMIT 1", (key, key)).fetchone()
-    if hit:
-        return json.loads(hit[0])
+    hit = con.one("SELECT data FROM rdap_cache WHERE first_ip <= ? AND last_ip >= ? ORDER BY first_ip DESC, last_ip LIMIT 1", (key, key))
     con.commit()  # don't keep the database locked while we wait for the registry
+    if hit:
+        return json.loads(hit["data"])
     found = fetch(ip)
     if found is None:
         return None
     start, end = (ip_key(found["start"]), ip_key(found["end"])) if reusable(found) else (key, key)
-    con.execute("INSERT OR REPLACE INTO rdap_cache VALUES (?,?,?,?)", (start, end, now.isoformat(timespec="seconds"), json.dumps(found)))
+    con.execute("INSERT INTO rdap_cache VALUES (?, ?, ?, ?) ON CONFLICT (first_ip, last_ip) DO UPDATE SET saved = excluded.saved, data = excluded.data",
+                (start, end, now.isoformat(timespec="seconds"), json.dumps(found)))
     return found
 
 
 def forget(con, ips):
-    create_table(con)
     for ip in ips:
-        con.execute("DELETE FROM rdap_cache WHERE start <= ? AND end >= ?", (ip_key(ip), ip_key(ip)))
+        con.execute("DELETE FROM rdap_cache WHERE first_ip <= ? AND last_ip >= ?", (ip_key(ip), ip_key(ip)))
 
 
 if __name__ == "__main__":

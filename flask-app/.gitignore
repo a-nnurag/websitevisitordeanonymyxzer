@@ -1,4 +1,6 @@
 visits.db
+visitors.db
+visitors.db-journal
 offices.csv
 company_ranges.json
 prefix2org.db

@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+<title>What we keep</title>
+</head>
+<body>
+<main>
+  <h1>What we keep, and for how long</h1>
+  <p>This is a college computer networks project. It guesses which <b>company</b> a visit comes from. It does not try to find out who you are.</p>
+  <h2>Only if you agree</h2>
+  <p>Nothing is stored before you click the button or "Accept".</p>
+  <h2>On this website</h2>
+  <p>Your IP address, browser details, and your location if you allow it.</p>
+  <h2>On other websites with our script</h2>
+  <p>Your IP address, the page address without its search part, and the name of the website you came from. Each website gets its own random cookie, so your visits to two websites are not joined.</p>
+  <h2>Your company</h2>
+  <p>If you name it (work email, link sent to your company, or Google sign-in), we keep the company but not your name or email address. For {{ learn_days }} days other visits from the same IP address may be shown as that company, on every website that uses our script.</p>
+  <h2>Sent to other services</h2>
+  <p>Your IP address goes to ip-api.com and to the public IP registry (RDAP). A shared location goes to OpenStreetMap. Our own page also loads Snitcher, a commercial service, for comparison.</p>
+  <h2>When it is deleted</h2>
+  <p>After {{ keep_days }} days, or at once with "Forget me" (on this website: <a href="/">home page</a>).</p>
+</main>
+</body>
+</html>
