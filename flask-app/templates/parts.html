@@ -12,7 +12,7 @@
 {% macro time(utc) %}<time datetime="{{ utc }}Z">{{ utc[:16]|replace("T", " ") }} UTC</time>{% endmacro %}
 
 {# As exact as an IP address allows. It is the provider's area, so it never claims a street. #}
-{% macro ip_place(i) %}{{ [i.district, (i.city or "") ~ (" " ~ i.zip if i.zip else ""), i.regionName, i.country]|map("trim")|select|join(", ") or "Unknown" }}{% if i.lat is defined and i.lat is not none %}<br><small>Around <a href="https://www.openstreetmap.org/?mlat={{ i.lat }}&mlon={{ i.lon }}#map=12/{{ i.lat }}/{{ i.lon }}">{{ "%.3f, %.3f"|format(i.lat, i.lon) }}</a>, from the IP address. It can be many kilometres off.</small>{% endif %}{% endmacro %}
+{% macro ip_place(i) %}{{ [i.district, (i.city or "") ~ (" " ~ i.zip if i.zip else ""), i.regionName, i.country]|map("trim")|select|join(", ") or "Unknown" }}{% if i.lat is defined and i.lat is not none %}<br><small>Around <a href="https://www.openstreetmap.org/?mlat={{ i.lat }}&mlon={{ i.lon }}#map=12/{{ i.lat }}/{{ i.lon }}">{{ "%.3f, %.3f"|format(i.lat, i.lon) }}</a>, {% if i.mobile %}where the mobile provider's network connects. The visitor can be in another city.{% else %}from the IP address. It can be many kilometres off.{% endif %}</small>{% endif %}{% endmacro %}
 
 {% macro fact(name) %}<div><dt>{{ name }}</dt><dd>{{ caller() }}</dd></div>{% endmacro %}
 
@@ -20,4 +20,4 @@
 {% macro visit_start(v) %}{% set best = v.evidence.ranking[0] if v.evidence.ranking else none %}
 <span>{{ time(v.time) }}</span>
 <span>{% if best %}<b>{{ best.company }}</b>{{ level(best.level, best.label) }}{% else %}<span class="muted">Company unknown</span>{% endif %}</span>
-<span>{% if v.ipinfo.error %}<span class="muted">Lookup failed</span>{% else %}{{ v.ipinfo.city or "Unknown place" }}<small>{{ v.ipinfo.isp or "" }}</small>{% endif %}</span>{% endmacro %}
+<span>{% if v.ipinfo.error %}<span class="muted">Lookup failed</span>{% else %}{% if v.ipinfo.mobile %}<span class="muted">City unsure</span><small>{{ v.ipinfo.isp or "" }}, mobile, via {{ v.ipinfo.city or "unknown" }}</small>{% else %}{{ v.ipinfo.city or "Unknown place" }}<small>{{ v.ipinfo.isp or "" }}</small>{% endif %}{% endif %}</span>{% endmacro %}

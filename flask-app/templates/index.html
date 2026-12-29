@@ -256,7 +256,7 @@ document.getElementById("go").onclick = async e => {
   if (l) fact("place", "Nearest address", l.address);
   fact("place", "From your device", l ? `${l.lat.toFixed(6)}, ${l.lon.toFixed(6)} (within ${l.accuracy} m, ${l.source})` : "not shared");
   fact("place", "From your IP address", [i.district, [i.city, i.zip].filter(Boolean).join(" "), i.regionName, i.country].filter(Boolean).join(", ")
-    + (i.lat == null ? "" : ` (around ${i.lat.toFixed(3)}, ${i.lon.toFixed(3)}; can be many km off)`));
+    + (i.lat == null ? "" : ` (around ${i.lat.toFixed(3)}, ${i.lon.toFixed(3)}; ${i.mobile ? "your mobile provider's network, you may be in another city" : "can be many km off"})`));
 
   fact("browser", "Visits from this browser", s.visits_by_this_browser);
   fact("browser", "Visits from devices that look like yours", s.visits_by_this_device);

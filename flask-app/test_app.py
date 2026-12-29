@@ -50,6 +50,7 @@ with store.connect() as con:
     store.save_dns(con, "acme.test", None, None, ["203.0.113.0/24"])
 c.post("/collect", json=body)
 assert "confidence" not in c.get("/dashboard").get_data(as_text=True)  # mobile network: no label
+assert "City unsure" in c.get("/dashboard").get_data(as_text=True)  # a mobile IP shows where the network connects, not the visitor
 
 # learned mappings
 c = app.app.test_client(use_cookies=False)
