@@ -2,7 +2,7 @@
 
 py office.py 22.5553 88.3066      which offices and colleges are around this point
 
-offices.csv (your own list: name,lat,lon) is tried first, then OpenStreetMap. Several organisations nearby (a tech park) or
+offices.csv (your own list: name,lat,lon) is tried first, then the companies table together with OpenStreetMap. Several organisations nearby (a tech park) or
 a vague location give no answer. Outside working hours nothing is looked up: at night a location is a home, not an employer.
 Map data (c) OpenStreetMap contributors, ODbL.
 """
@@ -70,8 +70,8 @@ def organisations(tags):
     return found
 
 
-def lookup(location, zone, own=None, now=None):
-    """-> {name, source} or None. location is {lat, lon, accuracy}; own is a function for offices.csv."""
+def lookup(location, zone, own=None, near=None, now=None):
+    """-> {name, source} or None. location is {lat, lon, accuracy}; own looks in offices.csv, near lists our companies within a radius."""
     try:
         lat, lon, accuracy = (float(location[k]) for k in ("lat", "lon", "accuracy"))
     except (TypeError, KeyError, ValueError, OverflowError):
@@ -88,11 +88,12 @@ def lookup(location, zone, own=None, now=None):
     if not _allowed():
         return None
     try:
-        found = organisations(fetch(lat, lon))
+        listed = [{"name": n} for n in near(lat, lon, RADIUS)] if near else []
+        found = organisations(listed + fetch(lat, lon))
     except (OSError, ValueError) as e:  # busy or blocked: the visit is still saved
         print(f"office lookup failed: {e!r}", flush=True)
         return None
-    return {"name": found[0], "source": "OpenStreetMap"} if len(found) == 1 else None
+    return {"name": found[0], "source": "company list" if listed else "OpenStreetMap"} if len(found) == 1 else None
 
 
 if __name__ == "__main__":

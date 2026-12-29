@@ -14,13 +14,11 @@ import rdap
 import store
 import visits
 import web
-from testing import FOLDER, everything_stored, new_database
+from testing import everything_stored, new_database
 
 IP = {"ip": "203.0.113.7", "mobile": False}
 visits.reverse_dns, rdap.fetch = lambda ip: None, lambda ip: None
 visits.ip_info = lambda ip: {"query": ip if ip != "127.0.0.1" else IP["ip"], "mobile": IP["mobile"], "city": "Noida", "isp": "Airtel"}
-companies.RANGES = FOLDER / "none.json"
-companies.LIST = FOLDER / "companies.txt"
 body = {"fingerprint": "abc", "attrs": {}, "webrtc_ips": []}
 new = lambda: app.app.test_client()
 text = lambda r: r.get_data(as_text=True)
@@ -60,6 +58,8 @@ c.post("/collect", json=body)
 assert sign_in(c, email="priya@acme.in", hd="acme.in").location == "/me"
 page = text(c.get("/me"))
 assert "1. acme.in" in page and ">verified<" in page and "Sign in with your work" not in page
+with store.connect() as con:
+    assert store.companies(con, ["acme.in"])["acme.in"]["sources"] == "visitor"  # confirmed by Google, so it joins the company list
 assert "priya" not in everything_stored() and "g-1" not in everything_stored()  # a visitor's identity is not kept
 assert "acme.in" in text(c.get("/dashboard")) and ">verified<" in text(c.get("/dashboard"))
 
@@ -189,7 +189,8 @@ assert [send("visit", key="x").status_code for _ in range(301)][-2:] == [403, 42
 
 # ---- office trick
 new_database("offices")
-companies.LIST.write_text("acme.in\nbeta.in\n", encoding="utf-8")
+with store.connect() as con:
+    store.save_companies(con, [companies.company("acme.in"), companies.company("beta.in")], "test")
 office_hosts.PAUSE = 0
 LOG = [{"name_value": "erp.acme.in\n*.acme.in\nwww.acme.in"}, {"name_value": "vpn2.acme.in\nother.com\nnotacme.in"}]
 DNS = {"erp.acme.in": "49.36.1.2", "vpn2.acme.in": "49.36.1.2", "www.acme.in": "52.1.1.1", "mail.acme.in": "8.8.8.8", "nas.acme.in": "192.168.0.4"}
@@ -213,7 +214,7 @@ assert office_hosts.names_of("beta.in") is None  # both logs down is not "no nam
 assert office_hosts.run() == "1 companies checked, 1 with an office line, 1 still waiting"
 assert office_hosts.report() == "1 companies checked, 1 have an office line (100%)"
 with store.connect() as con:
-    assert office_hosts.due(con) == ["beta.in"]
+    assert store.due_for_office(con, office_hosts.RECHECK_DAYS) == ["beta.in"]
 answer = new().post("/collect", json=body, environ_base={"REMOTE_ADDR": "49.36.1.2"}).json["company"]
 assert answer["company"] == "acme.in" and answer["level"] == "medium" and "erp.acme.in, vpn2.acme.in" in answer["reasons"][0]
 IP["mobile"] = True

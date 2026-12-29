@@ -110,6 +110,15 @@ def nearby_office(loc):
                 return office["name"]
 
 
+def companies_near(lat, lon, metres):
+    """Names in our companies table within this distance."""
+    up = metres / 111_000
+    side = up / max(0.1, math.cos(math.radians(lat)))
+    with store.connect() as con:
+        rows = store.companies_in_box(con, lat - up, lat + up, lon - side, lon + side)
+    return [r["name"] for r in rows if km(lat, lon, r["lat"], r["lon"]) * 1000 <= metres]
+
+
 def is_public(ip):
     try:
         return ipaddress.ip_address(ip).is_global
@@ -128,7 +137,7 @@ def look_up(ip, location=None, zone=None):
             "ipinfo": (POOL.submit(ip_info, ip), {"error": "lookup timed out"})}
     if location:
         jobs["location"] = (POOL.submit(device_location, location), None)
-        jobs["office"] = (POOL.submit(office.lookup, location, zone, nearby_office), None)
+        jobs["office"] = (POOL.submit(office.lookup, location, zone, nearby_office, companies_near), None)
     found, deadline = {"location": None, "office": None}, time.monotonic() + WAIT
     for name, (job, if_late) in jobs.items():
         try:
@@ -176,11 +185,29 @@ def load(con, site_id, browser_id=None, use_learned=True):
         if v["office"]:
             office_days.setdefault((v["browser_id"], v["office"]["name"]), set()).add(v["time"][:10])
     context = {"claims": by_browser, "links": links, "office_days": office_days,
-               "ranges": companies.load_ranges(), "domains": companies.load_domains()}
+               "ranges": store.company_ranges(con), "domains": store.companies(con, [d for v in rows if v["rdns_ok"] for d in parents(v["rdns"])])}
     for v in rows:
         v["claims"] = by_visit.get(v["id"], [])
         v["evidence"] = evidence.decide(company_clues(v, context))
+    known = store.companies(con, [c["company"] for v in rows for c in v["evidence"]["ranking"]])
+    for v in rows:
+        for c in v["evidence"]["ranking"]:
+            c["about"] = about(known.get(c["company"]))
     return rows
+
+
+def about(company):
+    """A short line about a company in our table: 'Acme Foods, Food production, 11-50 people, Noida'."""
+    if not company:
+        return None
+    size = f"{company['size']} people" if company["size"] else None
+    return ", ".join(x for x in (company["name"], company["industry"], size, company["city"]) if x)
+
+
+def parents(host):
+    """'gw.delhi.acme.in' -> ['gw.delhi.acme.in', 'delhi.acme.in', 'acme.in']"""
+    parts = (host or "").lower().rstrip(".").split(".")
+    return [".".join(parts[i:]) for i in range(len(parts) - 1)]
 
 
 def company_clues(v, context):
@@ -232,8 +259,7 @@ def ip_clues(v, context):
     add = lambda *a: clues.append(evidence.clue(*a))
     host = (v["rdns"] or "").lower().rstrip(".")
     if v["rdns_ok"]:
-        parts = host.split(".")
-        domain = next((d for d in (".".join(parts[i:]) for i in range(len(parts) - 1)) if d in context["domains"]), None)
+        domain = next((d for d in parents(host) if d in context["domains"]), None)
         if domain:
             add(domain, "medium", "rdns", f"Reverse DNS name {host} belongs to {domain}")
     # RDAP sees blocks too small for Prefix2Org, so it speaks first; they are one kind of evidence (registry records).
@@ -264,3 +290,5 @@ def learn(con, visit_id, browser_id, company, source, public_ip, ipinfo):
     store.save_claim(con, visit_id, browser_id, company, source)
     if source in ("google", "google_email", "email") and public_ip and not shared_network(ipinfo):
         store.learn_ip(con, public_ip, company, source, browser_id)
+    if source == "google":  # Google confirmed that an organisation runs this domain, so it is a company and not a person's own site
+        store.save_companies(con, [companies.company(company)], "visitor")

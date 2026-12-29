@@ -8,10 +8,12 @@ Airtel or Jio line, the line is probably the office's own, and everyone browsing
 3. on_a_line()  drop the ones on hosting companies and clouds; what is left is an office line
 4. run()        save them; visits.py compares every visitor with the list
 
+import_companies.py commoncrawl does the same backwards: it starts from every known name like erp.*.in.
+
 It reads public records only. It never connects to the company's machines.
 
 python3 office_hosts.py --domain acme.in      show the steps for one company, save nothing
-python3 office_hosts.py                       check the next companies in companies.txt
+python3 office_hosts.py                       check the next companies in the companies table
 python3 office_hosts.py --report              how many companies have an office line
 """
 import argparse
@@ -30,7 +32,7 @@ import store
 CRT_SH = "https://crt.sh/?output=json&exclude=expired&q={}"
 CERT_SPOTTER = "https://api.certspotter.com/v1/issuances?include_subdomains=true&expand=dns_names&domain={}"
 IP_API = "http://ip-api.com/batch?fields=query,status,isp,org,as,mobile,proxy,hosting"
-GUESSES = ("vpn", "remote", "erp", "mail", "gateway", "office", "cctv", "nas")
+GUESSES = ("vpn", "remote", "erp", "mail", "gateway", "office", "cctv", "nas", "tally", "rdp", "sslvpn", "dvr")
 MAX_NAMES = 80       # ip-api takes 100 addresses at once
 RECHECK_DAYS = 25    # offices change provider
 KEEP_DAYS = 35       # a little longer, so an entry does not vanish while it waits for its next check
@@ -79,27 +81,24 @@ def on_a_line(pairs):
     """Keep the hostnames on an ordinary internet line. Needs ip-api, so it raises OSError when that is down."""
     if not pairs:
         return []
-    ips = sorted({ip for ip, _ in pairs})[:100]
-    lines = set()
-    for info in get_json(IP_API, json.dumps(ips).encode()):
+    ips = sorted({ip for ip, _ in pairs})
+    lines, answers = set(), []
+    for i in range(0, len(ips), 100):
+        if i:
+            time.sleep(PAUSE)
+        answers += get_json(IP_API, json.dumps(ips[i:i + 100]).encode())
+    for info in answers:
         owner = " ".join(str(info.get(k) or "") for k in ("isp", "org", "as"))
         if info.get("status") == "success" and not (info["hosting"] or info["proxy"] or info["mobile"]) and not HOSTED.search(owner):
             lines.add(info["query"])
     return [(ip, name) for ip, name in pairs if ip in lines]
 
 
-def due(con):
-    """Companies never checked come first, then the ones checked longest ago."""
-    checked = {r["domain"]: r["checked_at"] for r in store.office_checks(con)}
-    waiting = [d for d in companies.load_domains() if checked.get(d, "") < store.in_days(-RECHECK_DAYS)]
-    return sorted(waiting, key=lambda d: (checked.get(d, ""), d))
-
-
 def run(limit=100, seconds=600):
     """Check the next companies and save what is found. Stops early when the free services say no."""
     began, done, offices, failures = time.monotonic(), 0, 0, 0
     with store.connect() as con:
-        waiting = due(con)
+        waiting = store.due_for_office(con, RECHECK_DAYS)
     for domain in waiting[:limit]:
         if time.monotonic() - began > seconds or failures >= 3:
             break

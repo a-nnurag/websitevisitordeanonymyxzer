@@ -1,28 +1,40 @@
-"""Company list -> the IP ranges those companies publish in DNS, for the dashboard.
+"""What one company looks like, and what its DNS says about it.
 
-py companies.py                 add YC's 2026 Indian startups, then look up every domain in companies.txt
-py companies.py data.csv ...    also import CSVs (MCA data from data.gov.in, or any dataset with website/email columns)
-After that it also updates the network owner list (networks.py) and, on Render, the Prefix2Org data (prefix2org.py).
-Add your own domains (e.g. your college's) to companies.txt, one per line.
+python3 companies.py     the daily update: new startups, DNS details, then the other lists (Render runs this when it builds)
+
+The companies themselves are in the database (store.py) and come from import_companies.py.
 """
-import csv
 import ipaddress
 import json
 import os
 import re
-import socket
-import sys
+import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
 from urllib.parse import urlparse
 
-LIST = Path(__file__).with_name("companies.txt")
-RANGES = Path(__file__).with_name("company_ranges.json")
+import store
+
 YC_URL = "https://yc-oss.github.io/api/companies/all.json"
+DNS_URL = "https://dns.google/resolve?name={}&type={}"
 FREE_MAIL = {"gmail.com", "yahoo.com", "yahoo.co.in", "yahoo.in", "outlook.com", "hotmail.com", "live.com",
              "rediffmail.com", "icloud.com", "protonmail.com", "proton.me", "aol.com", "zoho.com"}
+# acme.co.in is a company; co.in is not.
+SECOND_LEVEL = {"co", "com", "net", "org", "gen", "firm", "ind", "ac", "edu", "res", "gov", "nic", "mil"}
+# Pages on these belong to a company, but the domain does not.
+SHARED_SITES = {"facebook.com", "instagram.com", "linkedin.com", "twitter.com", "x.com", "youtube.com", "youtu.be", "google.com", "goo.gl",
+                "business.site", "wa.me", "whatsapp.com", "linktr.ee", "bit.ly", "justdial.com", "indiamart.com", "tradeindia.com",
+                "sulekha.com", "practo.com", "zomato.com", "swiggy.com", "magicbricks.com", "99acres.com", "blogspot.com", "blogspot.in",
+                "wordpress.com", "wixsite.com", "weebly.com", "webs.com", "godaddysites.com", "negocio.site", "ueniweb.com", "netlify.app",
+                "vercel.app", "github.io", "myshopify.com", "amazon.in", "flipkart.com", "t.me", "telegram.me", "pinterest.com"}
+# The end of a DNS or mail server's name -> who runs it.
+PROVIDERS = {"domaincontrol.com": "GoDaddy", "secureserver.net": "GoDaddy", "hostinger.com": "Hostinger", "dns-parking.com": "Hostinger",
+             "google.com": "Google", "googlemail.com": "Google", "googledomains.com": "Google", "outlook.com": "Microsoft",
+             "microsoftonline.com": "Microsoft", "azure-dns.com": "Microsoft", "zoho.com": "Zoho", "zoho.in": "Zoho", "zoho.eu": "Zoho",
+             "cloudflare.com": "Cloudflare", "cloudflare.net": "Cloudflare", "titan.email": "Titan", "bigrock.in": "BigRock"}
 
+
+# ---- names and addresses
 
 def domain_of(value):
     """'https://www.Acme.com/x' or 'priya@acme.com' -> 'acme.com'; None for junk and free mail providers."""
@@ -36,23 +48,29 @@ def domain_of(value):
     return host if ok and host not in FREE_MAIL else None
 
 
-def yc_domains():
-    with urllib.request.urlopen(YC_URL, timeout=60) as r:
-        companies = json.load(r)
-    return {domain_of(c.get("website")) for c in companies
-            if "2026" in c["batch"] and "India" in (c["all_locations"] or "")} - {None}
+def main_domain(host):
+    """'shop.acme.co.in' -> 'acme.co.in'. None when there is no company name in it (co.in) or it is a shared site."""
+    parts = (host or "").split(".")
+    size = 3 if len(parts) > 1 and len(parts[-1]) == 2 and parts[-2] in SECOND_LEVEL else 2
+    domain = ".".join(parts[-size:])
+    return domain if len(parts) >= size and domain not in SHARED_SITES and domain not in FREE_MAIL else None
 
 
-def csv_domains(path):
-    """A row's website/domain column wins; otherwise its email column."""
-    with open(path, encoding="utf-8-sig", errors="replace", newline="") as f:
-        reader = csv.DictReader(f)
-        columns = [c for keys in (("website", "domain"), ("email",))
-                   for c in reader.fieldnames or [] if any(k in c.lower() for k in keys)]
-        if not columns:
-            sys.exit(f"{path}: no website, domain or email column, so there is nothing to look up")
-        return {next((d for d in (domain_of(row[c]) for c in columns) if d), None) for row in reader} - {None}
+def guess_name(domain):
+    """'acme-foods.in' -> 'Acme Foods'. Companies buy a domain close to their name, but it is still a guess."""
+    return domain.split(".")[0].replace("-", " ").title()
 
+
+def company(website, name=None, **details):
+    """One row for the companies table, or None if there is no usable website."""
+    domain = main_domain(domain_of(website))
+    name = " ".join((name or "").split())[:120]
+    if not domain:
+        return None
+    return {"domain": domain, "name": name or guess_name(domain), "name_from": "source" if name else "guess", **details}
+
+
+# ---- DNS
 
 def parse_range(text):
     """CIDR or address -> network string; None if invalid, private, or too wide to mean one company."""
@@ -63,22 +81,50 @@ def parse_range(text):
     return str(net) if net.is_global and net.prefixlen >= (16 if net.version == 4 else 32) else None
 
 
-def company_ranges(domain):
-    found = []
-    for host in ("vpn", "mail", "remote", "gateway"):
+def dns_answers(domain, kind):
+    with urllib.request.urlopen(DNS_URL.format(urllib.parse.quote(domain), kind), timeout=6) as r:
+        return [a["data"] for a in json.load(r).get("Answer", [])]
+
+
+def provider(server, domain):
+    """'ns51.domaincontrol.com' -> 'GoDaddy'. A server under the company's own domain is a hint that it runs machines itself."""
+    server = server.split()[-1].lower().rstrip(".")  # an MX answer is '10 mail.acme.in.'
+    if server.endswith("." + domain) or server == domain:
+        return "own server"
+    if ".awsdns-" in server:
+        return "Amazon"
+    return next((who for end, who in PROVIDERS.items() if server.endswith("." + end)), main_domain(server) or server)[:80]
+
+
+def dns_details(domain):
+    """-> (who runs its DNS, who runs its mail, IP ranges it publishes for sending mail). Raises OSError when DNS is unavailable."""
+    servers, mail = dns_answers(domain, "NS"), dns_answers(domain, "MX")
+    texts = " ".join(t.replace('" "', "") for t in dns_answers(domain, "TXT") if "v=spf1" in t)
+    ranges = {parse_range(x) for x in re.findall(r"ip[46]:([0-9a-fA-F.:/]+)", texts)} - {None}
+    return (provider(min(servers), domain) if servers else None,
+            provider(min(mail, key=lambda m: int(m.split()[0]) if m.split()[0].isdigit() else 99), domain) if mail else None, sorted(ranges))
+
+
+def update_dns(limit=300):
+    """DNS details for the companies that have none yet, or old ones."""
+    with store.connect() as con:
+        waiting = store.due_for_dns(con, limit)
+
+    def look(domain):
         try:
-            found.append(socket.gethostbyname(f"{host}.{domain}"))
-        except (OSError, UnicodeError):
-            pass  # that hostname doesn't exist
-    try:
-        with urllib.request.urlopen(f"https://dns.google/resolve?name={domain}&type=TXT", timeout=4) as r:
-            for answer in json.load(r).get("Answer", []):
-                record = answer["data"].replace('" "', "")  # long records arrive in quoted chunks
-                if "v=spf1" in record:
-                    found += re.findall(r"ip[46]:([0-9a-fA-F.:/]+)", record)
-    except (OSError, ValueError) as e:
-        print(f"{domain}: SPF lookup failed: {e}")
-    return sorted({parse_range(x) for x in found} - {None})
+            return domain, dns_details(domain)
+        except (OSError, ValueError, KeyError, IndexError):
+            return domain, None  # not saved, so it is tried again next time
+    done = 0
+    with ThreadPoolExecutor(16) as pool:
+        for i in range(0, len(waiting), 200):
+            found = list(pool.map(look, waiting[i:i + 200]))
+            with store.connect() as con:  # saved in steps, so stopping a long run loses little
+                for domain, details in found:
+                    if details:
+                        store.save_dns(con, domain, *details)
+                        done += 1
+    return f"{done} of {len(waiting)} looked up"
 
 
 def company_for(ip, table):
@@ -88,47 +134,36 @@ def company_for(ip, table):
     return hits[0] if len(hits) == 1 else None
 
 
-def load_ranges():
-    return json.loads(RANGES.read_text(encoding="utf-8")) if RANGES.exists() else {}
+# ---- updates
+
+def add_startups():
+    """Y Combinator's Indian startups of the last two years, from a public list."""
+    with urllib.request.urlopen(YC_URL, timeout=60) as r:
+        found = [company(c.get("website"), c.get("name"), industry=c.get("industry")) for c in json.load(r)
+                 if re.search("2025|2026", c["batch"]) and "India" in (c["all_locations"] or "")]
+    rows = {c["domain"]: c for c in found if c}
+    with store.connect() as con:
+        store.save_import(con, "startups", store.save_companies(con, rows.values(), "startups"))
+    return f"{len(rows)} companies"
 
 
-def load_domains():
-    return set(LIST.read_text(encoding="utf-8").split()) if LIST.exists() else set()
-
-
-def main(csv_paths):
-    old = LIST.read_text(encoding="utf-8").split() if LIST.exists() else []
-    domains = {domain_of(x) for x in old} - {None}
-    for path in csv_paths:
-        domains |= csv_domains(path)
-    try:
-        domains |= yc_domains()
-    except (OSError, ValueError) as e:
-        print(f"YC list not fetched: {e}")
-    domains = sorted(domains)
-    LIST.write_text("\n".join(domains) + "\n", encoding="utf-8")
-    with ThreadPoolExecutor(16) as ex:
-        table = {d: nets for d, nets in zip(domains, ex.map(company_ranges, domains)) if nets}
-    RANGES.write_text(json.dumps(table, indent=1), encoding="utf-8")
-    print(f"{len(domains)} domains in {LIST.name}; {len(table)} publish usable ranges -> {RANGES.name}")
-
-
-def update_other_lists():
-    """One command refreshes everything, so Render's build command never has to change. A failed list never stops a deploy."""
-    import networks  # here, because these modules import this one
+def update_everything():
+    """One command refreshes every list, so Render's build command never has to change. A failed list never stops a deploy."""
+    import import_companies  # here, because these modules import this one
+    import networks
     import office_hosts
     import prefix2org
-    jobs = [("network owners", networks.update)]
-    if os.environ.get("RENDER"):  # over 100 MB, so not on every run on a laptop: use prefix2org.py --latest there
+    jobs = [("startups", add_startups), ("network owners", networks.update)]
+    if os.environ.get("RENDER"):  # large downloads, so not on every run on a laptop
         jobs.append(("Prefix2Org", lambda: prefix2org.build_latest(rir="APNIC")))
-    jobs.append(("office lines", lambda: office_hosts.run(limit=20, seconds=90)))  # a few now, the rest in the daily update
+        jobs.append(("Overture places", lambda: import_companies.monthly("overture")))
+    jobs += [("company DNS", update_dns), ("office lines", lambda: office_hosts.run(limit=20, seconds=90))]  # the rest: daily update
     for name, job in jobs:
         try:
-            print(f"{name}: {job()}")
+            print(f"{name}: {job()}", flush=True)
         except Exception as e:
-            print(f"{name} not updated: {e!r}")
+            print(f"{name} not updated: {e!r}", flush=True)
 
 
 if __name__ == "__main__":
-    main(sys.argv[1:])
-    update_other_lists()
+    update_everything()

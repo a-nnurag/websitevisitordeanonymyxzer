@@ -75,15 +75,16 @@ except ValueError:
 # daily update: only when a day old, once at a time, and a failure is retried after an hour
 ran = []
 networks.office_hosts.run = lambda: ran.append("offices")
-networks.update, networks.companies.main = lambda: ran.append("net"), lambda args: 1 / 0
+networks.update, networks.companies.add_startups = lambda: ran.append("net"), lambda: 1 / 0
+networks.companies.update_dns = lambda: ran.append("dns")
 assert networks.refresh_if_old() is None
 os.utime(networks.DB, (1, 1))
 worker = networks.refresh_if_old()
 worker.join()
-assert ran == ["net", "offices"] and not networks._state["running"] and networks.refresh_if_old() is None
+assert ran == ["net", "dns", "offices"] and not networks._state["running"] and networks.refresh_if_old() is None
 networks._state["last_try"] = 0
 networks.refresh_if_old().join()
-assert ran == ["net", "offices"] * 2
+assert ran == ["net", "dns", "offices"] * 2
 networks.DB = tmp / "no-networks.db"
 from datetime import date
 assert prefix2org.recent_months(date(2026, 2, 5)) == [(2026, 2), (2026, 1), (2025, 12), (2025, 11)]
@@ -215,8 +216,8 @@ assert prefix2org.lookup("49.36.1.5", tmp / "missing.db") is None
 # ---- all of it through the web app
 new_database("app")
 visits.OFFICES = tmp / "none.csv"
-companies.RANGES, companies.LIST = tmp / "none.json", tmp / "list.txt"
-companies.LIST.write_text("acme.in\nbeta.in\n", encoding="utf-8")
+with store.connect() as con:
+    store.save_companies(con, [companies.company("acme.in"), companies.company("beta.in")], "test")
 prefix2org.DB = tmp / "none.db"
 web.RATE_LIMIT = 1000
 visits.reverse_dns = lambda ip: None
@@ -242,6 +243,8 @@ assert post(new(), link={"x": 1})["link_domain"] is None
 
 # reverse DNS counts only when the name points back
 new_database("rdns")
+with store.connect() as con:
+    store.save_companies(con, [companies.company("acme.in")], "test")
 rdap.fetch = lambda ip: None
 visits.reverse_dns = lambda ip: "vpn.acme.in"
 visits.forward_confirmed = lambda host, ip: False

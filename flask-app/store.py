@@ -10,6 +10,7 @@ browsers  one cookie on one site. "Forget me" deletes the browser row and everyt
 visits    one page view, with the lookups for it as JSON in details.
 claims    a company someone named: Google sign-in, typed email, signed link, or typed company name.
 ip_links  "this IP is probably Acme", learned from claims and from company hostnames. Kept for weeks, then dropped.
+companies one row per company website, filled by import_companies.py. Companies only, never people.
 
 Times are UTC text like 2026-12-28T17:51:00, which sorts correctly in both databases.
 """
@@ -50,6 +51,12 @@ CREATE TABLE IF NOT EXISTS ip_links (
     browser_id BIGINT REFERENCES browsers ON DELETE CASCADE, seen_at TEXT NOT NULL, expires_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS office_checks (
     domain TEXT PRIMARY KEY, checked_at TEXT NOT NULL, hostnames INTEGER NOT NULL, office_ips INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS companies (
+    domain TEXT PRIMARY KEY, name TEXT NOT NULL, name_from TEXT NOT NULL, city TEXT, lat DOUBLE PRECISION, lon DOUBLE PRECISION,
+    size TEXT, industry TEXT, email TEXT, sources TEXT NOT NULL, dns TEXT, mail TEXT, ranges TEXT, dns_checked_at TEXT, updated_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS imports (
+    source TEXT PRIMARY KEY, finished_at TEXT NOT NULL, companies INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS companies_by_place ON companies (lat, lon);
 CREATE TABLE IF NOT EXISTS rdap_cache (
     first_ip {ip_key} NOT NULL, last_ip {ip_key} NOT NULL, saved TEXT NOT NULL, data TEXT NOT NULL,
     PRIMARY KEY (first_ip, last_ip));
@@ -242,15 +249,105 @@ def links_for(con, site_id):
     return con.all("SELECT * FROM ip_links WHERE expires_at > ? AND ip IN (SELECT public_ip FROM visits WHERE site_id = ?)", (now(), site_id))
 
 
-def save_office_check(con, domain, hostnames, office_ips, days):
-    """office_ips: [(ip, hostname)]. Replaces what the last check found."""
-    con.execute("DELETE FROM ip_links WHERE source = 'hostname' AND company = ?", (domain,))
+def add_office_lines(con, domain, office_ips, days):
+    """office_ips: [(ip, hostname)]. The same hostname again replaces its old entry."""
     for ip, hostname in office_ips:
+        con.execute("DELETE FROM ip_links WHERE source = 'hostname' AND hostname = ?", (hostname,))
         con.execute("INSERT INTO ip_links (ip, company, source, hostname, seen_at, expires_at) VALUES (?, ?, 'hostname', ?, ?, ?)",
                     (ip, domain, hostname, now(), in_days(days)))
+
+
+def save_office_check(con, domain, hostnames, office_ips, days):
+    """A full check of one company. Replaces everything found for it before."""
+    con.execute("DELETE FROM ip_links WHERE source = 'hostname' AND company = ?", (domain,))
+    add_office_lines(con, domain, office_ips, days)
     con.execute("INSERT INTO office_checks VALUES (?, ?, ?, ?) ON CONFLICT (domain) DO UPDATE SET checked_at = excluded.checked_at,"
                 " hostnames = excluded.hostnames, office_ips = excluded.office_ips", (domain, now(), hostnames, len({ip for ip, _ in office_ips})))
 
 
 def office_checks(con):
     return con.all("SELECT * FROM office_checks ORDER BY domain")
+
+
+# ---- companies
+
+COMPANY = ("domain", "name", "name_from", "city", "lat", "lon", "size", "industry", "email", "sources", "updated_at")
+BATCH = 400  # rows per statement
+
+
+def _marks(count):
+    return ", ".join("?" * count)
+
+
+def _in_batches(items, size=BATCH):
+    items = list(items)
+    return (items[i:i + size] for i in range(0, len(items), size))
+
+
+def merged(old, new):
+    """Two sources about one company. What we already know stays; empty fields are filled. A real name beats a guessed one."""
+    if not old:
+        return new
+    row = {k: old[k] if old.get(k) not in (None, "") else new.get(k) for k in COMPANY}
+    if old["name_from"] == "guess" and new["name_from"] == "source":
+        row.update(name=new["name"], name_from="source")
+    row["sources"] = ",".join(sorted(set(old["sources"].split(",")) | set(new["sources"].split(","))))
+    row["updated_at"] = new["updated_at"]
+    return row
+
+
+def save_companies(con, rows, source):
+    """rows: [{domain, name, name_from, ...}], one per domain. Returns how many."""
+    count = 0
+    for batch in _in_batches(rows):
+        known = companies(con, [r["domain"] for r in batch])
+        full = [merged(known.get(r["domain"]), {**dict.fromkeys(COMPANY), **r, "sources": source, "updated_at": now()}) for r in batch]
+        con.execute(f"INSERT INTO companies ({', '.join(COMPANY)}) VALUES " + ", ".join([f"({_marks(len(COMPANY))})"] * len(full))
+                    + " ON CONFLICT (domain) DO UPDATE SET " + ", ".join(f"{c} = excluded.{c}" for c in COMPANY[1:]),
+                    [row[c] for row in full for c in COMPANY])
+        con.commit()  # a long import that is stopped keeps what it has
+        count += len(full)
+    return count
+
+
+def companies(con, domains):
+    """-> {domain: row} for the ones we know."""
+    found = {}
+    for batch in _in_batches(set(domains)):
+        found.update((r["domain"], r) for r in con.all(f"SELECT * FROM companies WHERE domain IN ({_marks(len(batch))})", batch))
+    return found
+
+
+def companies_in_box(con, south, north, west, east):
+    return con.all("SELECT domain, name, lat, lon FROM companies WHERE lat BETWEEN ? AND ? AND lon BETWEEN ? AND ?", (south, north, west, east))
+
+
+def company_ranges(con):
+    """-> {domain: [network, ...]} for companies that publish their own addresses in DNS."""
+    return {r["domain"]: json.loads(r["ranges"]) for r in con.all("SELECT domain, ranges FROM companies WHERE ranges IS NOT NULL")}
+
+
+def save_dns(con, domain, dns, mail, ranges):
+    con.execute("UPDATE companies SET dns = ?, mail = ?, ranges = ?, dns_checked_at = ? WHERE domain = ?",
+                (dns, mail, json.dumps(ranges) if ranges else None, now(), domain))
+
+
+def due_for_dns(con, limit, days=90):
+    return [r["domain"] for r in con.all("SELECT domain FROM companies WHERE dns_checked_at IS NULL OR dns_checked_at < ?"
+                                         " ORDER BY COALESCE(dns_checked_at, ''), domain LIMIT ?", (in_days(-days), limit))]
+
+
+def due_for_office(con, days):
+    """Never checked first. Among those, companies with their own mail server: they do run machines of their own."""
+    return [r["domain"] for r in con.all(
+        "SELECT c.domain FROM companies c LEFT JOIN office_checks o ON o.domain = c.domain WHERE o.checked_at IS NULL OR o.checked_at < ?"
+        " ORDER BY COALESCE(o.checked_at, ''), CASE WHEN c.mail = 'own server' THEN 0 ELSE 1 END, c.domain", (in_days(-days),))]
+
+
+def save_import(con, source, count):
+    con.execute("INSERT INTO imports VALUES (?, ?, ?) ON CONFLICT (source) DO UPDATE SET finished_at = excluded.finished_at,"
+                " companies = excluded.companies", (source, now(), count))
+
+
+def imports(con):
+    return {r["source"]: r for r in con.all("SELECT * FROM imports")}

@@ -4,6 +4,7 @@
 {% macro ranking(companies) %}<ol class="ranking">
   {% for c in companies %}<li>
     <div class="name"><span>{{ c.rank }}. {{ c.company }}</span>{{ level(c.level, c.label ~ (", tied" if c.tied else "")) }}</div>
+    {% if c.about %}<p class="about">{{ c.about }}</p>{% endif %}
     <ul>{% for r in c.reasons %}<li>{{ r }}</li>{% endfor %}</ul>
   </li>{% endfor %}
 </ol>{% endmacro %}

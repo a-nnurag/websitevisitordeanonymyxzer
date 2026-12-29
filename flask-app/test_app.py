@@ -36,24 +36,24 @@ assert "sends your coordinates to OpenStreetMap" in c.get("/locate").get_data(as
 tmp = Path(tempfile.mkdtemp())
 assert companies.domain_of("https://www.Acme.com/x") == "acme.com" and companies.domain_of("a@acme.in") == "acme.in"
 assert companies.domain_of("a@gmail.com") is None and companies.domain_of("n/a") is None and companies.domain_of("http://[") is None
-(tmp / "c.csv").write_text("NAME,EMAIL_ADDR,Website\nA,a@gmail.com,\nB,b@beta.in,\nC,x@other.com,https://gamma.io\n", encoding="utf-8")
-assert companies.csv_domains(tmp / "c.csv") == {"beta.in", "gamma.io"}
 assert companies.parse_range("8.8.8.0/24") == "8.8.8.0/24" and companies.parse_range("8.0.0.0/8") is None
 assert companies.parse_range("10.0.0.1") is None and companies.parse_range("junk") is None
 assert companies.company_for("8.8.8.8", {"a.com": ["8.8.8.0/24"], "b.com": ["8.8.8.8/32"]}) is None  # shared provider
-companies.RANGES = tmp / "ranges.json"
-companies.RANGES.write_text('{"acme.test": ["203.0.113.0/24"]}', encoding="utf-8")
+with store.connect() as con:
+    store.save_companies(con, [companies.company("acme.test")], "test")
+    store.save_dns(con, "acme.test", None, None, ["203.0.113.0/24"])
 assert "1. acme.test" in c.get("/dashboard").get_data(as_text=True)
 visits.ip_info = lambda ip: {"query": "203.0.113.5", "mobile": True}
-companies.RANGES.write_text('{"acme.test": ["203.0.113.0/24"]}', encoding="utf-8")
 new_database("mobile")
+with store.connect() as con:
+    store.save_companies(con, [companies.company("acme.test")], "test")
+    store.save_dns(con, "acme.test", None, None, ["203.0.113.0/24"])
 c.post("/collect", json=body)
 assert "confidence" not in c.get("/dashboard").get_data(as_text=True)  # mobile network: no label
 
 # learned mappings
 c = app.app.test_client(use_cookies=False)
 new_database("learned")
-companies.RANGES = tmp / "none.json"
 visits.ip_info = lambda ip: {"query": "203.0.113.7"}
 label = "1. beta.in"
 assert c.post("/collect", json=body).json["domain"] is None

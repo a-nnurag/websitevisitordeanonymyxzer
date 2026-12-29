@@ -11,7 +11,7 @@ python3 app.py
 
 - Visitor page: http://localhost:5000 (classmates on the same Wi-Fi use `http://<your-LAN-IP>:5000`. Find your IP with `ipconfig`. You may need to allow Python through Windows Firewall.)
 - Dashboard: http://localhost:5000/dashboard (only opens on the computer running the server, because the data is personal)
-- Tests: `test_app.py`, `test_company.py`, `test_sites.py` and `test_history.py` (no network needed). They use SQLite; to run them on Postgres set `TEST_DATABASE_URL`, never to the real database.
+- Tests: `test_app.py`, `test_company.py`, `test_sites.py`, `test_import.py` and `test_history.py` (no network needed). They use SQLite; to run them on Postgres set `TEST_DATABASE_URL`, never to the real database.
 - Location demo: http://localhost:5000/locate compares the IP-based guess with the browser's GPS/Wi-Fi fix and reverse-geocodes the best fix into a street address via OpenStreetMap Nominatim (button click plus browser permission prompt). It needs HTTPS, so test on a phone through ngrok.
 - ngrok (HTTPS link for phones): run `python app.py`, then in a second terminal `ngrok http 5000` and open the `https://....ngrok-free.app` URL, for example `/locate`. One-time setup: `ngrok config add-authtoken <token>` from dashboard.ngrok.com. Real visitor IPs are read from `X-Forwarded-For`, and `/dashboard` stays blocked for tunnelled requests, so open it on the laptop at `http://localhost:5000/dashboard`.
 - Render: `render.yaml` sets the build (installs packages, then runs `companies.py` so company matching works), start command (`gunicorn app:app --bind 0.0.0.0:$PORT`) and `BEHIND_PROXY=1`, which makes `app.py` read the visitor's IP from the headers Render's edge sets (never set it on a server exposed directly, where visitors could fake them). `/collect` accepts 30 posts per minute per IP. Set `DASHBOARD_PASSWORD` in the Render dashboard (Environment tab) and open `/dashboard` over HTTPS: the browser asks for a login (any username, that password). Without the variable `/dashboard` is blocked for everyone except the server's own machine. The disk is ephemeral, so without `DATABASE_URL` all visits are lost on every deploy or restart.
@@ -38,19 +38,38 @@ Enter them on Render under Environment, never in the code.
 | `store.py` | Every table and query |
 | `google_login.py` | Sign in with Google |
 | `office_hosts.py` | The office trick |
+| `companies.py` | One company: its domain, name, and what its DNS says |
+| `import_companies.py` | Fills the companies table from open sources |
 | `web.py` | Visitor IP, rate limit, small request helpers |
 | `templates/base.html`, `templates/parts.html` | Header and footer; the company, time and fact blocks used on several pages |
 | `static/style.css`, `static/page.js` | The look of every page; local times and Copy buttons |
 
 ## Database
 
-`owners -> sites -> browsers -> visits -> claims`, plus `ip_links`. A **browser** is one cookie on one site. A **claim** is a company someone named. An **ip_link** says "this address is probably Acme" and expires: after 20 days when learned from a person, after 35 when found by the office trick. Clues are worked out when a visit is shown, not stored, so a better rule also improves old visits. Visits are deleted after 90 days. "Forget me" deletes the browser row, and its visits, claims and links go with it.
+`owners -> sites -> browsers -> visits -> claims`, plus `ip_links`. A **browser** is one cookie on one site. A **claim** is a company someone named. An **ip_link** says "this address is probably Acme" and expires: after 20 days when learned from a person, after 35 when found by the office trick. `companies` holds one row per company website, and `imports` says when each source was last read. Clues are worked out when a visit is shown, not stored, so a better rule also improves old visits. Visits are deleted after 90 days. "Forget me" deletes the browser row, and its visits, claims and links go with it.
 
 ## Google sign-in
 
 The visitor clicks "Confirm your company" and signs in. A Google Workspace account carries the organisation's domain in the `hd` field, which Google itself vouches for, so that company is shown as **verified**. For visitors we keep the company only, not the name, address or Google ID. A Gmail address shows no company; those visitors can type one. For website owners we keep the email address and Google ID, to know whose websites are whose.
 
 `python3 evaluate.py --signed-in` uses the signed-in visits as the truth and shows how often each other clue was right.
+
+## Companies
+
+`import_companies.py` fills the `companies` table. It keeps companies in Delhi NCR only (change the box and `CITIES` at the top of the file).
+
+| Command | Source | What it adds |
+|---|---|---|
+| `overture` | Overture Maps | Name, website, city, map point, general email. Render also runs this when it builds, at most once a month. |
+| `pdl FILE` | [People Data Labs' free file](https://www.peopledatalabs.com/company-dataset), downloaded by hand | Name, website, size, industry, city |
+| `commoncrawl` | Common Crawl's list of website names | Companies with a name like `erp.acme.in` on an ordinary internet line |
+| `file FILE` | Your own `.csv` or `.txt` | Websites, and names if there is a name column |
+| `dns --limit 5000` | Public DNS | Who runs the company's DNS and mail, such as GoDaddy, Hostinger or its own server |
+| `report` | | What is in the table |
+
+They write to Neon when `DATABASE_URL` is set, otherwise to `visitors.db`. Sources are joined by website, so one company is one row; a name from a source beats a name guessed from the domain. Companies confirmed by a Google sign-in are added too. Only general emails such as `info@acme.in` are kept, never one that looks like a person's.
+
+A long list does not identify anyone by itself. It gives the office trick more companies to check, the location clue more offices, and the reverse DNS clue more domains.
 
 ## The script for other websites
 
@@ -67,7 +86,7 @@ It asks first. Before "Accept" it stores and sends nothing, and it stays silent 
 Small companies use ordinary Airtel or Jio lines, so the registry shows only the ISP. But an office often runs one machine that staff reach from outside, such as `erp.acme.in`. `office_hosts.py` finds those names in public certificate logs, looks up their addresses and drops the ones on clouds and hosting companies. What is left is probably the office line, and everyone browsing from that office shares it. It never connects to the company's machines.
 
 - `python3 office_hosts.py --domain acme.in` shows each step for one company
-- `python3 office_hosts.py` checks the next 100 in `companies.txt`; the daily update does the same
+- `python3 office_hosts.py` checks the next 100 in the companies table, starting with companies that run their own mail server; the daily update does the same
 - `python3 office_hosts.py --report` shows how many companies have such a line
 
 ## Which company is the visitor from?
@@ -84,7 +103,7 @@ Every check gives a clue: a company, a confidence and a reason. `evidence.py` gr
 | Office trick: a company hostname on the same line | low; medium with 2 names | `office_hosts.py` | Few offices have one; the name can be old |
 | Same browser gave an email or used a link before | high | `vid` cookie | Shared computers |
 | Location shared at one named office or college, weekdays 9:00-19:00 | low; medium after 3 different days | `office.py` | Many offices are not on the map; shared buildings give no answer |
-| Reverse DNS name in `companies.txt` that also points back to the IP | medium | `visits.py` | Few companies set one |
+| Reverse DNS name of a company we know that also points back to the IP | medium | `visits.py` | Few companies set one |
 | Registered holder of the IP block | medium | `rdap.py`, `prefix2org.py` | Registry records can be old; small offices often appear under their ISP |
 | Someone else named a company from this IP | medium | `visits.py` | Shared offices |
 | Organisation that runs the network (ASN) | low | `networks.py` | Only organisations with their own network; a small ISP can slip through |
@@ -108,7 +127,7 @@ VPN, cloud and mobile addresses only use the clues that do not come from the IP:
 
 ## Company matching (DNS)
 
-`py companies.py` builds `companies.txt` (YC's 2026 Indian startups plus any domains you add by hand) and looks up the address ranges each domain publishes (`vpn.`/`mail.`/`remote.`/`gateway.` and its SPF record). A visitor inside one of those ranges gets a low-confidence company clue. To import MCA data from data.gov.in or another dataset: `py companies.py file.csv` (it needs a website, domain or email column). Expect few matches: most small companies use hosted mail.
+`python3 companies.py` runs the daily update by hand: new startups, DNS details, the network list and the office trick. The address ranges a company publishes for its mail (SPF) are saved with it, and a visitor inside one gets a low-confidence company clue. Expect few matches: most small companies use hosted mail.
 
 ## Learned mappings
 

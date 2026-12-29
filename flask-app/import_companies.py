@@ -1,0 +1,244 @@
+"""Fill the companies table from free, open sources. Only companies in and around Delhi (NCR) are kept.
+
+python3 import_companies.py overture                 Overture Maps: name, website, city, map point, general email
+python3 import_companies.py pdl companies.csv.zip    People Data Labs' free company file: name, website, size, industry, city
+python3 import_companies.py commoncrawl              names like erp.acme.in that sit on an ordinary internet line (the office trick, backwards)
+python3 import_companies.py file my_list.csv         your own list: a .txt with one website per line, or a .csv with a website column
+python3 import_companies.py dns --limit 5000         who runs each company's DNS and mail (GoDaddy, Hostinger, own server, ...)
+python3 import_companies.py report                   what is in the table
+
+They write to the database that the app uses: Neon when DATABASE_URL is set, otherwise visitors.db.
+Running one again adds what is new. Companies only: emails that look like a person's are skipped.
+
+Credits: Overture Maps Foundation (CDLA Permissive 2.0 and Apache 2.0), People Data Labs (CC BY 4.0), Common Crawl.
+"""
+import argparse
+import csv
+import gzip
+import io
+import re
+import sys
+import time
+import urllib.request
+import zipfile
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+import companies
+import office_hosts
+import store
+
+WEST, EAST, SOUTH, NORTH = 76.80, 77.75, 28.20, 28.95  # Delhi, Noida, Greater Noida, Ghaziabad, Gurugram, Faridabad
+CITIES = {"delhi", "new delhi", "noida", "greater noida", "ghaziabad", "gurgaon", "gurugram", "faridabad"}
+GENERAL_EMAIL = re.compile(r"(info|contact|contactus|sales|hello|office|admin|support|help|care|enquiry|enquiries|inquiry|query|mail|hr|careers"
+                           r"|accounts|marketing|business|service|customercare|reception|exports?|purchase)\d*", re.I)
+MONTHLY_DAYS = 30
+
+
+def save(source, rows):
+    """One row per website. The first one wins; later ones fill its gaps."""
+    unique = {}
+    for r in rows:
+        if r:
+            old = unique.get(r["domain"])
+            unique[r["domain"]] = {**r, **{k: v for k, v in old.items() if v not in (None, "")}} if old else r
+    with store.connect() as con:
+        count = store.save_companies(con, unique.values(), source)
+        store.save_import(con, source, count)
+    return f"{count} companies"
+
+
+def monthly(source):
+    """For the build on Render: large sources change once a month at most."""
+    with store.connect() as con:
+        last = store.imports(con).get(source)
+    if last and last["finished_at"] > store.in_days(-MONTHLY_DAYS):
+        return f"still fresh, {last['companies']} companies"
+    return SOURCES[source]()
+
+
+def general_email(emails, domain):
+    """info@acme.in is the company's; priya@acme.in is a person's and is not kept."""
+    for email in emails or []:
+        name, _, host = str(email).strip().lower().partition("@")
+        if GENERAL_EMAIL.fullmatch(name) and companies.main_domain(host) == domain:
+            return f"{name}@{host}"
+
+
+# ---- Overture Maps: places with a website, from Meta, Microsoft, Foursquare and others
+
+BUCKET = "overturemaps-us-west-2/release"
+NOT_OFFICES = {"food_and_drink", "lodging", "travel_and_transportation", "sports_and_recreation", "cultural_and_historic", "shopping",
+               "arts_and_entertainment", "geographic_entities", "lifestyle_services", "community_and_government"}
+MANY_BRANCHES = 5  # a bank with 40 branches has no single location
+
+
+def overture(files=None):
+    import pyarrow.compute as pc
+    import pyarrow.dataset as ds
+    if files is None:
+        from pyarrow import fs
+        s3 = fs.S3FileSystem(anonymous=True, region="us-west-2")
+        releases = [f.base_name for f in s3.get_file_info(fs.FileSelector(BUCKET)) if re.match(r"\d{4}-\d\d-\d\d", f.base_name)]
+        files = ds.dataset(f"{BUCKET}/{max(releases)}/theme=places/type=place/", filesystem=s3, format="parquet")
+    # The file is sorted by place, so this reads only the parts around Delhi and not all 88 million rows.
+    here = ((pc.field("bbox", "xmin") >= WEST) & (pc.field("bbox", "xmax") <= EAST)
+            & (pc.field("bbox", "ymin") >= SOUTH) & (pc.field("bbox", "ymax") <= NORTH))
+    columns = [c for c in ("names", "taxonomy", "basic_category", "websites", "emails", "addresses", "bbox") if c in files.schema.names]
+    found = []
+    for batch in files.to_batches(columns=columns, filter=here, batch_size=5000):
+        found += [r for r in map(overture_company, batch.to_pylist()) if r]
+    branches = Counter(r["domain"] for r in found)
+    for r in found:
+        if branches[r["domain"]] > MANY_BRANCHES:
+            r.update(lat=None, lon=None, city=None)
+    return save("overture", found)
+
+
+def overture_company(place):
+    kinds = [str(k).lower().replace(" ", "_") for k in (place.get("taxonomy") or {}).get("hierarchy") or []]
+    if not place.get("websites") or (kinds and kinds[0] in NOT_OFFICES):
+        return None
+    row = companies.company(place["websites"][0], (place.get("names") or {}).get("primary"))
+    if not row:
+        return None
+    box, address = place["bbox"], (place.get("addresses") or [{}])[0]
+    row.update(lat=(box["ymin"] + box["ymax"]) / 2, lon=(box["xmin"] + box["xmax"]) / 2, city=address.get("locality"),
+               industry=(place.get("basic_category") or "").replace("_", " ").capitalize() or None,
+               email=general_email(place.get("emails"), row["domain"]))
+    return row
+
+
+# ---- People Data Labs: one big CSV of the world's companies
+
+def pdl(path):
+    """Download the free file from peopledatalabs.com/company-dataset first. A .zip can stay zipped."""
+    with open_text(path) as f:
+        return save("pdl", (pdl_company(r) for r in csv.DictReader(f) if (r.get("country") or "").lower() == "india"))
+
+
+def pdl_company(r):
+    city = (r.get("locality") or "").strip().lower()
+    if city not in CITIES and (r.get("region") or "").strip().lower() != "delhi":
+        return None
+    return companies.company(r.get("website") or r.get("domain"), (r.get("name") or "").title(), city=city.title() or "Delhi",
+                             size=r.get("size") or None, industry=(r.get("industry") or "").capitalize() or None)
+
+
+def open_text(path):
+    """A .csv, or the first .csv inside a .zip, read line by line because it can be several GB."""
+    path = Path(path)
+    if path.suffix != ".zip":
+        return path.open(encoding="utf-8-sig", errors="replace", newline="")
+    archive = zipfile.ZipFile(path)
+    name = next(n for n in archive.namelist() if n.endswith(".csv") and not n.startswith("__MACOSX"))
+    return io.TextIOWrapper(archive.open(name), encoding="utf-8-sig", errors="replace", newline="")
+
+
+# ---- Common Crawl: every website name it saw, here used to find offices
+
+GRAPHS = "https://index.commoncrawl.org/graphinfo.json"
+DATA = "https://data.commoncrawl.org/"
+OFFICE_NAMES = {"erp", "vpn", "sslvpn", "tally", "nas", "cctv", "dvr", "nvr", "rdp", "remote", "office", "gateway", "hrms", "biometric", "attendance"}
+NOT_COMPANIES = (".gov.in", ".nic.in", ".mil.in")
+
+
+def commoncrawl(limit=20_000, ending="in"):
+    """Names like erp.acme.in -> which ones point to an ordinary line -> save the company and its line."""
+    release = office_hosts.get_json(GRAPHS)[0]["id"]
+    with urllib.request.urlopen(f"{DATA}projects/hyperlinkgraph/{release}/host/{release}-host-vertices.paths.gz", timeout=60) as r:
+        paths = gzip.decompress(r.read()).decode().split()
+    names = set()
+    for path in parts_with(paths, ending):
+        print(f"reading {path.rsplit('/', 1)[-1]}", flush=True)
+        names |= {n for n in map(office_name, lines_of(path)) if n and n.endswith("." + ending)}
+        if len(names) >= limit:
+            break
+    return save_office_names(sorted(names)[:limit])
+
+
+def lines_of(path, count=None):
+    """Lines of a gzip file on the web, without keeping it on disk. Each line is: number, tab, name written backwards."""
+    with urllib.request.urlopen(DATA + path, timeout=120) as r, gzip.open(r, "rt", encoding="utf-8", errors="replace") as f:
+        for i, line in enumerate(f):
+            if count and i >= count:
+                return
+            yield line.rstrip("\n").split("\t")[-1]
+
+
+def parts_with(paths, ending):
+    """The names run from A to Z over all files, so 'in.acme.erp' sits in one or two of them. If they ever do not, read every file."""
+    first = [next(lines_of(p, 1), "") for p in paths]
+    if first != sorted(first):
+        return paths
+    return [p for i, p in enumerate(paths) if first[i] < ending + "/" and (i + 1 == len(paths) or first[i + 1] >= ending + ".")]
+
+
+def office_name(backwards):
+    """'in.co.acme.erp' -> 'erp.acme.co.in'; None for every other kind of name."""
+    parts = backwards.split(".")[::-1]
+    host = ".".join(parts)
+    if parts[0] not in OFFICE_NAMES or host.endswith(NOT_COMPANIES):
+        return None
+    return host if companies.main_domain(host) == ".".join(parts[1:]) else None
+
+
+def save_office_names(names):
+    rows, lines = {}, {}
+    for i in range(0, len(names), 2000):
+        for ip, host in office_hosts.on_a_line(office_hosts.addresses(names[i:i + 2000])):
+            domain = companies.main_domain(host)
+            rows[domain] = companies.company(domain)
+            lines.setdefault(domain, []).append((ip, host))
+        print(f"{min(i + 2000, len(names))} of {len(names)} names checked, {len(rows)} companies on an ordinary line", flush=True)
+    result = save("commoncrawl", rows.values())
+    with store.connect() as con:
+        for domain, found in lines.items():
+            store.add_office_lines(con, domain, found, office_hosts.KEEP_DAYS)
+    return result
+
+
+# ---- your own list
+
+def from_file(path):
+    with open_text(path) as f:
+        if str(path).endswith(".txt"):
+            return save("own list", map(companies.company, f))
+        reader = csv.DictReader(f)
+        columns = {key: next((c for c in reader.fieldnames or [] if key in c.lower()), None) for key in ("website", "domain", "email", "name")}
+        site = columns["website"] or columns["domain"] or columns["email"]
+        if not site:
+            sys.exit(f"{path}: no website, domain or email column, so there is nothing to look up")
+        backup = columns["email"] or site
+        return save("own list", (companies.company(r[site], columns["name"] and r[columns["name"]])
+                                 or companies.company(r[backup], columns["name"] and r[columns["name"]]) for r in reader))
+
+
+def report():
+    with store.connect() as con:
+        count = lambda where: con.one(f"SELECT COUNT(*) AS n FROM companies WHERE {where}")["n"]
+        out = [f"{count('domain IS NOT NULL')} companies", f"  {count("name_from = 'source'")} with a real name, the rest guessed from the website",
+               f"  {count('lat IS NOT NULL')} with a map point", f"  {count('size IS NOT NULL')} with a size", f"  {count('email IS NOT NULL')} with a general email"]
+        out += [f"{r['source']}: {r['companies']} on {r['finished_at'][:10]}" for r in store.imports(con).values()]
+        for title, column in (("Website DNS", "dns"), ("Mail", "mail")):
+            top = con.all(f"SELECT {column} AS who, COUNT(*) AS n FROM companies WHERE {column} IS NOT NULL GROUP BY {column} ORDER BY n DESC, who LIMIT 8")
+            out.append(f"{title}: " + (", ".join(f"{r['who']} {r['n']}" for r in top) or "not looked up yet"))
+    return "\n".join(out)
+
+
+SOURCES = {"overture": overture, "pdl": pdl, "commoncrawl": commoncrawl, "file": from_file, "report": report, "dns": companies.update_dns}
+
+if __name__ == "__main__":
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("source", choices=SOURCES)
+    p.add_argument("path", nargs="?", help="the file, for pdl and file")
+    p.add_argument("--limit", type=int, help="for dns and commoncrawl")
+    a = p.parse_args()
+    if a.source in ("pdl", "file") and not a.path:
+        p.error(f"{a.source} needs a file: python3 import_companies.py {a.source} FILE")
+    began = time.monotonic()
+    options = {"limit": a.limit} if a.limit and a.source in ("dns", "commoncrawl") else {}
+    print(SOURCES[a.source](*([a.path] if a.path else []), **options))
+    if a.source != "report":
+        print(f"took {time.monotonic() - began:.0f} seconds")
