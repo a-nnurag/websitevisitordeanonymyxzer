@@ -27,7 +27,7 @@
     <dl class="facts">
       <div><dt>We record</dt><dd>Your IP address and what public records say about it, your browser's details and fingerprint, a WebRTC test, and the company your link was made for, if any.</dd></div>
       <div><dt>We set a cookie</dt><dd>So we recognise this browser. Without one, we compare your browser with earlier visits.</dd></div>
-      <div><dt>We ask for your location</dt><dd>You can refuse. If you allow it, we store it and send it to OpenStreetMap for the address. On weekdays from 9:00 to 19:00 we also use it to guess your office or college. We read it once, never in the background.</dd></div>
+      <div><dt>We ask for your location</dt><dd>You can refuse. If you allow it, we store it and send it to OpenStreetMap for the address. On weekdays from 9:00 to 19:00 we also use it to guess your office or college. We read it for up to 10 seconds after you click, never in the background.</dd></div>
       <div><dt>If you name your company</dt><dd>We remember it for your IP address for 20 days, here and for other websites that use this service.</dd></div>
       <div><dt>We load Snitcher</dt><dd>A commercial service that identifies visitors, so we can compare results.</dd></div>
       <div><dt>We delete it</dt><dd>After 90 days, or when you click "Forget me". <a href="/privacy">Privacy details</a></dd></div>
@@ -171,10 +171,15 @@ function webrtcIPs() {
 function deviceLocation() {
   return new Promise(resolve => {
     if (!navigator.geolocation) return resolve(null);
-    setTimeout(resolve, 20000, null);  // an ignored permission prompt never calls back
-    navigator.geolocation.getCurrentPosition(
-      ({ coords }) => resolve({ lat: coords.latitude, lon: coords.longitude, accuracy: coords.accuracy }),
-      () => resolve(null), { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 });
+    // The first fix is often rough (Wi-Fi) and gets better as GPS warms up, so take the best one of the next 10 seconds.
+    let best = null, timer = null;
+    const finish = () => { navigator.geolocation.clearWatch(watch); clearTimeout(timer); resolve(best); };
+    const watch = navigator.geolocation.watchPosition(({ coords }) => {
+      if (!best || coords.accuracy < best.accuracy) best = { lat: coords.latitude, lon: coords.longitude, accuracy: coords.accuracy };
+      timer ??= setTimeout(finish, 10000);
+      if (best.accuracy <= 10) finish();
+    }, finish, { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 });
+    setTimeout(finish, 20000);  // an ignored permission prompt never calls back
   });
 }
 
@@ -248,9 +253,10 @@ document.getElementById("go").onclick = async e => {
   fact("network", "WebRTC addresses", webrtc_ips.join(", ") || "none");
 
   const l = s.location;
-  fact("place", "From your IP address", [i.city, i.regionName, i.country].filter(Boolean).join(", "));
-  fact("place", "From your device", l ? `${l.lat.toFixed(5)}, ${l.lon.toFixed(5)} (±${l.accuracy} m, ${l.source})` : "not shared");
   if (l) fact("place", "Nearest address", l.address);
+  fact("place", "From your device", l ? `${l.lat.toFixed(6)}, ${l.lon.toFixed(6)} (within ${l.accuracy} m, ${l.source})` : "not shared");
+  fact("place", "From your IP address", [i.district, [i.city, i.zip].filter(Boolean).join(" "), i.regionName, i.country].filter(Boolean).join(", ")
+    + (i.lat == null ? "" : ` (around ${i.lat.toFixed(3)}, ${i.lon.toFixed(3)}; can be many km off)`));
 
   fact("browser", "Visits from this browser", s.visits_by_this_browser);
   fact("browser", "Visits from devices that look like yours", s.visits_by_this_device);

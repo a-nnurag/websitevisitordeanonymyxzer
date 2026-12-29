@@ -57,7 +57,7 @@ def ip_info(ip):
     """IP -> country/city/ISP/org/ASN, plus proxy/hosting flags, via the free ip-api.com service.
     Private/loopback IPs (local testing) look up the server's own public IP instead."""
     public = ipaddress.ip_address(ip).is_global
-    url = f"http://ip-api.com/json/{ip if public else ''}?fields=status,message,query,country,regionName,city,lat,lon,isp,org,as,mobile,proxy,hosting"
+    url = f"http://ip-api.com/json/{ip if public else ''}?fields=status,message,query,country,regionName,city,district,zip,lat,lon,isp,org,as,mobile,proxy,hosting"
     try:
         with urllib.request.urlopen(url, timeout=4) as r:
             info = json.load(r)

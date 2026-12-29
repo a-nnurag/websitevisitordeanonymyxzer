@@ -20,7 +20,7 @@
       <h3>This visit</h3>
       <dl class="facts">
         {% call ui.fact("Page") %}{{ v.page }}{% endcall %}
-        {% call ui.fact("Place") %}{{ [v.ipinfo.city, v.ipinfo.regionName, v.ipinfo.country]|select|join(", ") or "Unknown" }}{% endcall %}
+        {% call ui.fact("Place") %}{{ ui.ip_place(v.ipinfo) }}{% endcall %}
         {% call ui.fact("Internet provider") %}{{ v.ipinfo.isp or "Unknown" }}{% endcall %}
         {% call ui.fact("Browser") %}Number {{ v.browser_id }}{% endcall %}
       </dl>

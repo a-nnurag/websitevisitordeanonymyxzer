@@ -11,6 +11,9 @@
 
 {% macro time(utc) %}<time datetime="{{ utc }}Z">{{ utc[:16]|replace("T", " ") }} UTC</time>{% endmacro %}
 
+{# As exact as an IP address allows. It is the provider's area, so it never claims a street. #}
+{% macro ip_place(i) %}{{ [i.district, (i.city or "") ~ (" " ~ i.zip if i.zip else ""), i.regionName, i.country]|map("trim")|select|join(", ") or "Unknown" }}{% if i.lat is defined and i.lat is not none %}<br><small>Around <a href="https://www.openstreetmap.org/?mlat={{ i.lat }}&mlon={{ i.lon }}#map=12/{{ i.lat }}/{{ i.lon }}">{{ "%.3f, %.3f"|format(i.lat, i.lon) }}</a>, from the IP address. It can be many kilometres off.</small>{% endif %}{% endmacro %}
+
 {% macro fact(name) %}<div><dt>{{ name }}</dt><dd>{{ caller() }}</dd></div>{% endmacro %}
 
 {# The three columns every visit starts with. #}

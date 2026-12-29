@@ -34,7 +34,7 @@
         <dl class="facts">
           {% call ui.fact("IP address") %}{{ v.ip }} (<a href="https://bgp.he.net/ip/{{ v.public_ip }}" target="_blank" rel="noreferrer">check</a>){% if i.note %}<br><small>public: {{ i.query }}</small>{% endif %}{% endcall %}
           {% call ui.fact("Reverse DNS") %}{{ v.rdns or "No PTR record" }}{% endcall %}
-          {% call ui.fact("IP location") %}{% if i.error %}Lookup failed: {{ i.error }}{% else %}{{ [i.city, i.regionName, i.country]|select|join(", ") }}{% endif %}{% endcall %}
+          {% call ui.fact("IP location") %}{% if i.error %}Lookup failed: {{ i.error }}{% else %}{{ ui.ip_place(i) }}{% endif %}{% endcall %}
           {% call ui.fact("Provider") %}{{ i.isp or "-" }}<br><small>{{ i.org or "" }} {{ i.as or "" }}</small>{% endcall %}
           {% if v.rdap %}{% call ui.fact("IP block (RDAP)") %}{{ v.rdap.holder or "Holder not kept" }}<br><small>{{ v.rdap.start }} to {{ v.rdap.end }}, {{ v.rdap.type }}{% if v.rdap.operator and v.rdap.holder %}. Network operator, not an employer{% endif %}</small>{% endcall %}{% endif %}
           {% if v.prefix2org %}{% call ui.fact("IP block (Prefix2Org)") %}{{ v.prefix2org.holder }}<br><small>{{ v.prefix2org.prefix }}, owner {{ v.prefix2org.owner }}</small>{% endcall %}{% endif %}

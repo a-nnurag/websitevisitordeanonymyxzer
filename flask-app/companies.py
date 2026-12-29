@@ -28,10 +28,11 @@ SHARED_SITES = {"facebook.com", "instagram.com", "linkedin.com", "twitter.com", 
                 "wordpress.com", "wixsite.com", "weebly.com", "webs.com", "godaddysites.com", "negocio.site", "ueniweb.com", "netlify.app",
                 "vercel.app", "github.io", "myshopify.com", "amazon.in", "flipkart.com", "t.me", "telegram.me", "pinterest.com"}
 # The end of a DNS or mail server's name -> who runs it.
-PROVIDERS = {"domaincontrol.com": "GoDaddy", "secureserver.net": "GoDaddy", "hostinger.com": "Hostinger", "dns-parking.com": "Hostinger",
+PROVIDERS = {"domaincontrol.com": "GoDaddy", "secureserver.net": "GoDaddy", "hostinger.com": "Hostinger", "hostinger.in": "Hostinger", "dns-parking.com": "Hostinger",
              "google.com": "Google", "googlemail.com": "Google", "googledomains.com": "Google", "outlook.com": "Microsoft",
              "microsoftonline.com": "Microsoft", "azure-dns.com": "Microsoft", "zoho.com": "Zoho", "zoho.in": "Zoho", "zoho.eu": "Zoho",
-             "cloudflare.com": "Cloudflare", "cloudflare.net": "Cloudflare", "titan.email": "Titan", "bigrock.in": "BigRock"}
+             "cloudflare.com": "Cloudflare", "cloudflare.net": "Cloudflare", "titan.email": "Titan", "bigrock.in": "BigRock",
+             "wixdns.net": "Wix", "registrar-servers.com": "Namecheap"}
 
 
 # ---- names and addresses
@@ -105,7 +106,7 @@ def dns_details(domain):
             provider(min(mail, key=lambda m: int(m.split()[0]) if m.split()[0].isdigit() else 99), domain) if mail else None, sorted(ranges))
 
 
-def update_dns(limit=300):
+def update_dns(limit=3000):  # about two minutes
     """DNS details for the companies that have none yet, or old ones."""
     with store.connect() as con:
         waiting = store.due_for_dns(con, limit)
