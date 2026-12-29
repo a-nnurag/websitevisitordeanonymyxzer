@@ -103,6 +103,7 @@ Every check gives a clue: a company, a confidence and a reason. `evidence.py` gr
 | Email typed on the page | high | `app.py` | Not verified, anyone can type any domain |
 | Company name typed | medium | `app.py` | Not verified |
 | Office trick: a company hostname on the same line | low; medium with 2 names | `office_hosts.py` | Few offices have one; the name can be old |
+| Several companies fit the same address or building | possible | `visits.py` | The first three are listed, but it is never counted as an answer |
 | Same browser gave an email or used a link before | high | `vid` cookie | Shared computers |
 | Location shared at one named office or college, weekdays 9:00-19:00 | low; medium after 3 different days | `office.py` | Many offices are not on the map; shared buildings give no answer |
 | Reverse DNS name of a company we know that also points back to the IP | medium | `visits.py` | Few companies set one |

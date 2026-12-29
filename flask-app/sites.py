@@ -78,7 +78,7 @@ def show_site(site_id):
     with store.connect() as con:
         site = own_site(con, site_id)
         rows = visits.load(con, site_id)
-    return render_template("site.html", site=site, visits=rows, known=sum(bool(v["evidence"]["ranking"]) for v in rows))
+    return render_template("site.html", site=site, visits=rows, known=sum(v["evidence"]["known"] for v in rows))
 
 
 @pages.post("/sites/<int:site_id>/delete")

@@ -71,7 +71,7 @@ def organisations(tags):
 
 
 def lookup(location, zone, own=None, near=None, now=None):
-    """-> {name, source} or None. location is {lat, lon, accuracy}; own looks in offices.csv, near lists our companies within a radius."""
+    """-> {name, source}, or {nearby: [names], source} when several share the place, or None. location is {lat, lon, accuracy}; own looks in offices.csv, near lists our companies within a radius."""
     try:
         lat, lon, accuracy = (float(location[k]) for k in ("lat", "lon", "accuracy"))
     except (TypeError, KeyError, ValueError, OverflowError):
@@ -93,7 +93,10 @@ def lookup(location, zone, own=None, near=None, now=None):
     except (OSError, ValueError) as e:  # busy or blocked: the visit is still saved
         print(f"office lookup failed: {e!r}", flush=True)
         return None
-    return {"name": found[0], "source": "company list" if listed else "OpenStreetMap"} if len(found) == 1 else None
+    source = "company list" if listed else "OpenStreetMap"
+    if len(found) > 1:
+        return {"name": None, "nearby": found[:3], "count": len(found), "source": source}  # nearest first
+    return {"name": found[0], "source": source} if found else None
 
 
 if __name__ == "__main__":
@@ -101,4 +104,4 @@ if __name__ == "__main__":
         sys.exit(__doc__)
     names = organisations(fetch(float(sys.argv[1]), float(sys.argv[2])))
     print("\n".join(names) or "nothing named here in OpenStreetMap")
-    print("-> one organisation: used as a clue" if len(names) == 1 else "-> no clue")
+    print({0: "-> no clue", 1: "-> one organisation: used as a clue"}.get(len(names), "-> several: the first three are shown as possible"))

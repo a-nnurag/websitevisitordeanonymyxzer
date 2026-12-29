@@ -7,7 +7,7 @@
   <p>Visits to our own demo page, newest first. Open one to see every clue and lookup.</p>
   <dl class="totals">
     <div><dt>Visits</dt><dd>{{ visits|length }}</dd></div>
-    <div><dt>With a company</dt><dd>{{ visits|selectattr("evidence.ranking")|list|length }}</dd></div>
+    <div><dt>With a company</dt><dd>{{ visits|selectattr("evidence.known")|list|length }}</dd></div>
     <div><dt>Browsers</dt><dd>{{ visits|map(attribute="browser_id")|unique|list|length }}</dd></div>
   </dl>
   {% for v in visits %}{% set i = v.ipinfo %}{% set l = v.location %}

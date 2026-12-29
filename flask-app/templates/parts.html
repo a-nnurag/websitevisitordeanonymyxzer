@@ -17,7 +17,7 @@
 {% macro fact(name) %}<div><dt>{{ name }}</dt><dd>{{ caller() }}</dd></div>{% endmacro %}
 
 {# The three columns every visit starts with. #}
-{% macro visit_start(v) %}{% set best = v.evidence.ranking[0] if v.evidence.ranking else none %}
+{% macro visit_start(v) %}
 <span>{{ time(v.time) }}</span>
-<span>{% if best %}<b>{{ best.company }}</b>{{ level(best.level, best.label) }}{% else %}<span class="muted">Company unknown</span>{% endif %}</span>
+<span>{% for c in v.evidence.ranking %}<span class="guess"><b>{{ c.rank }}. {{ c.company }}</b>{{ level(c.level, c.label) }}</span>{% else %}<span class="muted">No clue yet</span><small>{% if v.ipinfo.mobile %}Mobile internet is shared by thousands of people{% elif v.ipinfo.proxy or v.ipinfo.hosting %}VPN or datacentre address{% else %}Nobody on this address has named a company{% endif %}</small>{% endfor %}</span>
 <span>{% if v.ipinfo.error %}<span class="muted">Lookup failed</span>{% else %}{% if v.ipinfo.mobile %}<span class="muted">City unsure</span><small>{{ v.ipinfo.isp or "" }}, mobile, via {{ v.ipinfo.city or "unknown" }}</small>{% else %}{{ v.ipinfo.city or "Unknown place" }}<small>{{ v.ipinfo.isp or "" }}</small>{% endif %}{% endif %}</span>{% endmacro %}

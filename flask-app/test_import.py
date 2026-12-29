@@ -68,7 +68,8 @@ office.fetch, office.working_hours = lambda lat, lon: [], lambda zone, now=None:
 here = {"lat": 28.5001, "lon": 77.4001, "accuracy": 20}
 assert office.lookup(here, "Asia/Kolkata", near=visits.companies_near) == {"name": "Acme Foods", "source": "company list"}
 office.fetch = lambda lat, lon: [{"name": "Another Office", "office": "company"}]
-assert office.lookup(here, "Asia/Kolkata", near=visits.companies_near) is None
+assert office.lookup(here, "Asia/Kolkata", near=visits.companies_near) == {
+    "name": None, "nearby": ["Acme Foods", "Another Office"], "count": 2, "source": "company list"}
 office.fetch = lambda lat, lon: [{"name": "Acme Foods Pvt Ltd", "office": "company"}]
 assert office.lookup(here, "Asia/Kolkata", near=visits.companies_near)["name"] == "Acme Foods"  # the same company in both
 
@@ -159,6 +160,27 @@ assert companies.provider("ns-1.awsdns-02.com.", "x.in") == "Amazon" and compani
 assert companies.update_dns() == "2 of 2 looked up" and companies.update_dns() == "0 of 0 looked up"
 with store.connect() as con:
     assert store.company_ranges(con) == {"gamma.in": ["49.36.1.2/32"]} and store.due_for_office(con, 25) == ["zeta.in", "gamma.in"]  # own mail server first
+
+# several companies fit: they are listed as possible, best three, but never counted as an answer
+with store.connect() as con:
+    for n in ("one", "two", "six", "ten"):
+        store.add_office_lines(con, f"{n}.in", [("49.36.7.7", f"erp.{n}.in")], 35)
+import evaluate
+client = app.app.test_client()
+answer = client.post("/collect", json={"attrs": {}}, environ_base={"REMOTE_ADDR": "49.36.7.7"}).json["company"]
+assert answer["company"] is None and [c["company"] for c in answer["ranking"]] == ["one.in", "six.in", "ten.in"]
+assert {c["label"] for c in answer["ranking"]} == {"possible"} and "One of 4 organisations" in answer["ranking"][0]["reasons"][0]
+page = client.get("/dashboard").get_data(as_text=True)
+assert "1. one.in" in page and "3. ten.in" in page
+visits.look_up = lambda ip, location=None, zone=None: (ip, {"location": None, "rdns": None, "rdns_ok": False, "ipinfo": {"query": ip, "mobile": True}, "rdap": None,
+    "prefix2org": None, "network": None, "office": {"name": None, "nearby": ["Acme Foods", "Beta Labs"], "count": 9, "source": "company list"}})
+client = app.app.test_client()
+answer = client.post("/collect", json={"attrs": {}}, environ_base={"REMOTE_ADDR": "49.36.7.8"}).json["company"]
+assert [c["company"] for c in answer["ranking"]] == ["Acme Foods", "Beta Labs"] and "One of 9 organisations" in answer["ranking"][0]["reasons"][0]
+visits.look_up = lambda ip, location=None, zone=None: (ip, {"location": None, "rdns": None, "rdns_ok": False, "ipinfo": {"query": ip, "mobile": True}, "rdap": None,
+    "prefix2org": None, "network": None, "office": None})
+app.app.test_client().post("/collect", json={"attrs": {}}, environ_base={"REMOTE_ADDR": "49.36.7.9"})
+assert "Mobile internet is shared by thousands" in client.get("/dashboard").get_data(as_text=True)  # no clue at all: say why, invent nothing
 print(imp.report())
 assert "GoDaddy 1" in imp.report() and "commoncrawl: 2" in imp.report()
 print("all import tests passed")

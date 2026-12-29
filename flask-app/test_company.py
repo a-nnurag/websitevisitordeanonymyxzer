@@ -296,7 +296,8 @@ assert office.lookup(fix, IST, now=at(28, 21)) is None and office.lookup({**fix,
 assert office.lookup(None, IST) is None and office.lookup({**fix, "lat": "x"}, IST) is None and len(asked) == 1  # nothing sent
 assert office.lookup(fix, IST, own=lambda loc: float("x"), now=at(28, 5))["name"] == "Acme Technologies Pvt Ltd"
 places.append({"name": "Beta Ltd", "office": "company"})
-assert office.lookup(fix, IST, now=at(28, 5)) is None  # a shared building
+shared = office.lookup(fix, IST, now=at(28, 5))
+assert shared["name"] is None and len(shared["nearby"]) == min(3, shared["count"]) >= 2  # a shared building
 places[:] = [{"name": "WorkHub", "office": "coworking"}]
 assert office.lookup(fix, IST, now=at(28, 5)) is None
 office._used["count"] = office.DAILY_LIMIT

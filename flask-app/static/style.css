@@ -120,6 +120,8 @@ thead th { color: var(--muted); font-size: 14px; font-weight: 550; white-space: 
 .visit b { font-weight: 650; overflow-wrap: anywhere; }
 .visit summary small { display: block; }
 .visit summary .level { display: flex; }
+.guess { display: block; margin-bottom: 6px; }
+.guess + .guess b { font-weight: 500; }
 .visit .more { display: grid; grid-template-columns: 1fr 1fr; gap: 28px 56px; background: var(--mist); padding: 24px; margin-bottom: 16px; }
 .visit .more > div { min-width: 0; }
 .visit .ranking .name, .visit .ranking > li:first-child .name { font-size: 17px; }

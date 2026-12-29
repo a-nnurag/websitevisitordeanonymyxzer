@@ -111,12 +111,13 @@ def nearby_office(loc):
 
 
 def companies_near(lat, lon, metres):
-    """Names in our companies table within this distance."""
+    """Names in our companies table within this distance, nearest first."""
     up = metres / 111_000
     side = up / max(0.1, math.cos(math.radians(lat)))
     with store.connect() as con:
         rows = store.companies_in_box(con, lat - up, lat + up, lon - side, lon + side)
-    return [r["name"] for r in rows if km(lat, lon, r["lat"], r["lon"]) * 1000 <= metres]
+    near = sorted((km(lat, lon, r["lat"], r["lon"]) * 1000, r["name"]) for r in rows)
+    return [name for distance, name in near if distance <= metres]
 
 
 def is_public(ip):
@@ -182,13 +183,14 @@ def load(con, site_id, browser_id=None, use_learned=True):
         if use_learned or link["source"] == "hostname":  # hostnames come from public DNS, so anyone may see those
             links.setdefault(link["ip"], []).append(link)
     for v in rows:
-        if v["office"]:
+        if v["office"] and v["office"]["name"]:
             office_days.setdefault((v["browser_id"], v["office"]["name"]), set()).add(v["time"][:10])
     context = {"claims": by_browser, "links": links, "office_days": office_days,
                "ranges": store.company_ranges(con), "domains": store.companies(con, [d for v in rows if v["rdns_ok"] for d in parents(v["rdns"])])}
     for v in rows:
         v["claims"] = by_visit.get(v["id"], [])
         v["evidence"] = evidence.decide(company_clues(v, context))
+        v["evidence"]["known"] = any(c["level"] != "possible" for c in v["evidence"]["ranking"])
     known = store.companies(con, [c["company"] for v in rows for c in v["evidence"]["ranking"]])
     for v in rows:
         for c in v["evidence"]["ranking"]:
@@ -214,7 +216,7 @@ def company_clues(v, context):
     """Every clue for one visit. See evidence.py for how they are combined."""
     clues = claim_clues(v, context["claims"].get(v["browser_id"], []))
     if v["office"]:  # from the device, so it also works on mobile data
-        clues.append(office_clue(v, context["office_days"]))
+        clues += office_clues(v, context["office_days"])
     if not shared_network(v["ipinfo"]):  # otherwise the address says nothing about an employer
         clues += ip_clues(v, context)
     return clues
@@ -246,12 +248,15 @@ def claim_clues(v, all_claims):
     return clues
 
 
-def office_clue(v, office_days):
+def office_clues(v, office_days):
     name = v["office"]["name"]
+    if not name:
+        return [evidence.clue(n, "possible", "office", f"One of {v['office']['count']} organisations around the shared location")
+                for n in v["office"]["nearby"]]
     days = len(office_days[(v["browser_id"], name)])
     often = f" on {days} different days" if days > 1 else ""
-    return evidence.clue(name, "medium" if days >= 3 else "low", "office",
-                         f"Shared a location at {name} in working hours{often} ({v['office']['source']})")
+    return [evidence.clue(name, "medium" if days >= 3 else "low", "office",
+                          f"Shared a location at {name} in working hours{often} ({v['office']['source']})")]
 
 
 def ip_clues(v, context):
@@ -270,10 +275,18 @@ def ip_clues(v, context):
     links = context["links"].get(v["public_ip"], [])
     people = [x for x in links if x["source"] != "hostname"]
     someone_else = any(x["browser_id"] != v["browser_id"] for x in people)  # repeating oneself is not a second opinion
-    if someone_else and len({x["company"] for x in people}) == 1:  # two companies on one address: it isn't one company's
+    named = list(dict.fromkeys(x["company"] for x in people if x["browser_id"] != v["browser_id"]))
+    if someone_else and len({x["company"] for x in people}) == 1:
         add(people[0]["company"], "medium", "learned", "Another visitor on this IP gave this company")
+    else:  # two companies on one address: it isn't one company's
+        for company in named[:3]:
+            add(company, "possible", "learned", "Another visitor on this IP gave this company, but others gave a different one")
     hosts = [x for x in links if x["source"] == "hostname"]
-    if len({x["company"] for x in hosts}) == 1:
+    sharing = sorted({x["company"] for x in hosts})
+    if len(sharing) > 1:  # usually a software company that runs machines for all of them
+        for company in sharing[:3]:
+            add(company, "possible", "hostname", f"One of {len(sharing)} organisations with a server on this internet connection")
+    elif hosts:
         names = ", ".join(sorted(x["hostname"] for x in hosts)[:3])
         add(hosts[0]["company"], "medium" if len(hosts) > 1 else "low", "hostname", f"On the same internet connection as {names}")
     # Low: a network of one's own is rare for a company, and a small ISP can slip past the name filter.

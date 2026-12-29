@@ -2,11 +2,12 @@
 
 Each check produces clue(company, level, reason). The strongest level wins; if clues at that level name different
 companies there is no single answer, only a ranking of the candidates. The levels are starting guesses: measure them with evaluate.py.
-"verified" is only for a company that Google itself confirmed at sign-in.
+"verified" is only for a company that Google itself confirmed at sign-in. "possible" is one of several companies that fit equally
+well (a shared building or address): it is listed, but never counted as an answer.
 """
 import re
 
-LEVELS = {"verified": 4, "high": 3, "medium": 2, "low": 1}
+LEVELS = {"verified": 4, "high": 3, "medium": 2, "low": 1, "possible": 0}
 
 LEGAL = set("ltd limited pvt private llp llc inc incorporated corp corporation co company plc gmbh ag sa bv pte pty "
             "opc the and of".split())
@@ -90,14 +91,14 @@ def rank(clues, top=3):
     strength = lambda g: (LEVELS[g[0]["level"]], len(g))
     groups.sort(key=strength, reverse=True)
     return [{"rank": n, "company": g[0]["company"], "level": g[0]["level"],
-             "label": "verified" if g[0]["level"] == "verified" else f"{g[0]['level']} confidence", "reasons": [c["reason"] for c in g],
+             "label": g[0]["level"] if g[0]["level"] in ("verified", "possible") else f"{g[0]['level']} confidence", "reasons": [c["reason"] for c in g],
              "tied": sum(strength(x) == strength(g) for x in groups) > 1} for n, g in enumerate(groups[:top], 1)]
 
 
 def decide(clues):
     """-> {company, level, reasons, conflict, clues, ranking}; company is None when nothing is known or the best clues disagree."""
     out = {"company": None, "level": None, "reasons": [], "conflict": False, "clues": clues, "ranking": rank(clues)}
-    if not clues:
+    if all(c["level"] == "possible" for c in clues):
         return out
     top = max(LEVELS[c["level"]] for c in clues)
     best = [c for c in clues if LEVELS[c["level"]] == top]
