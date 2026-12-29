@@ -132,6 +132,7 @@ def fake_open(url, timeout=0):
 
 imp.urllib.request.urlopen = fake_open
 OWNERS = {"49.36.1.2": "Airtel", "49.36.1.3": "Jio", "52.1.1.1": "Amazon.com"}
+office_hosts.PAUSE = 0
 office_hosts.address = {"erp.gamma.in": "49.36.1.2", "vpn.zeta.in": "49.36.1.3", "vpn.hosted.in": "52.1.1.1"}.get
 office_hosts.get_json = lambda url, data=None, timeout=0: [{"id": "rel"}] if data is None else [
     {"query": ip, "status": "success", "isp": OWNERS[ip], "mobile": False, "proxy": False, "hosting": False} for ip in json.loads(data)]

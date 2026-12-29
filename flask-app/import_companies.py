@@ -1,4 +1,4 @@
-"""Fill the companies table from free, open sources. Only companies in and around Delhi (NCR) are kept.
+"""Fill the companies table from free, open sources. Companies in and around Delhi (NCR), except commoncrawl: all of India.
 
 python3 import_companies.py overture                 Overture Maps: name, website, city, map point, general email
 python3 import_companies.py foursquare               Foursquare OS Places: the same, needs a free token in FOURSQUARE_TOKEN
@@ -19,6 +19,7 @@ import csv
 import gzip
 import io
 import os
+import random
 import re
 import sys
 import time
@@ -185,7 +186,7 @@ OFFICE_NAMES = {"erp", "vpn", "sslvpn", "tally", "nas", "cctv", "dvr", "nvr", "r
 NOT_COMPANIES = (".gov.in", ".nic.in", ".mil.in")
 
 
-def commoncrawl(limit=20_000, ending="in"):
+def commoncrawl(limit=20_000, ending="in", seconds=1500):
     """Names like erp.acme.in -> which ones point to an ordinary line -> save the company and its line."""
     release = office_hosts.get_json(GRAPHS)[0]["id"]
     with urllib.request.urlopen(f"{DATA}projects/hyperlinkgraph/{release}/host/{release}-host-vertices.paths.gz", timeout=60) as r:
@@ -194,9 +195,9 @@ def commoncrawl(limit=20_000, ending="in"):
     for path in parts_with(paths, ending):
         print(f"reading {path.rsplit('/', 1)[-1]}", flush=True)
         names |= {n for n in map(office_name, lines_of(path)) if n and n.endswith("." + ending)}
-        if len(names) >= limit:
-            break
-    return save_office_names(sorted(names)[:limit])
+    print(f"{len(names)} names like erp.*.{ending}", flush=True)
+    chosen = random.sample(sorted(names), min(limit, len(names)))  # at random, so stopping early still leaves a fair sample
+    return save_office_names(chosen, seconds)
 
 
 def lines_of(path, count=None):
@@ -225,10 +226,14 @@ def office_name(backwards):
     return host if companies.main_domain(host) == ".".join(parts[1:]) else None
 
 
-def save_office_names(names):
-    rows, lines = {}, {}
+def save_office_names(names, seconds=1500):
+    rows, lines, began = {}, {}, time.monotonic()
     for i in range(0, len(names), 2000):
-        for ip, host in office_hosts.on_a_line(office_hosts.addresses(names[i:i + 2000])):
+        if time.monotonic() - began > seconds:
+            break
+        if i:
+            time.sleep(office_hosts.PAUSE)
+        for ip, host in office_hosts.on_a_line(office_hosts.addresses(names[i:i + 2000], workers=64)):
             domain = companies.main_domain(host)
             rows[domain] = companies.company(domain)
             lines.setdefault(domain, []).append((ip, host))

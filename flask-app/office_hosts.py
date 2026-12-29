@@ -71,9 +71,9 @@ def address(name):
         return None
 
 
-def addresses(names):
+def addresses(names, workers=16):
     """-> [(ip, hostname)] for the names that exist and are public."""
-    with ThreadPoolExecutor(16) as pool:
+    with ThreadPoolExecutor(workers) as pool:
         return [(ip, name) for ip, name in zip(pool.map(address, names), names) if ip and companies.parse_range(ip)]
 
 

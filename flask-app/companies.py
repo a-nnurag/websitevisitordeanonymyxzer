@@ -159,6 +159,7 @@ def update_everything():
         jobs.append(("Prefix2Org", lambda: prefix2org.build_latest(rir="APNIC")))
         jobs.append(("Overture places", lambda: import_companies.monthly("overture")))
         jobs.append(("Foursquare places", lambda: import_companies.monthly("foursquare")))
+        jobs.append(("Common Crawl office names", lambda: import_companies.monthly("commoncrawl")))
     jobs += [("company DNS", update_dns), ("office lines", lambda: office_hosts.run(limit=20, seconds=90))]  # the rest: daily update
     for name, job in jobs:
         try:

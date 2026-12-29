@@ -57,14 +57,14 @@ The visitor clicks "Confirm your company" and signs in. A Google Workspace accou
 
 ## Companies
 
-`import_companies.py` fills the `companies` table. It keeps companies in Delhi NCR only (change the box and `CITIES` at the top of the file).
+`import_companies.py` fills the `companies` table. Except for Common Crawl, it keeps companies in Delhi NCR only (change the box and `CITIES` at the top of the file).
 
 | Command | Source | What it adds |
 |---|---|---|
 | `overture` | Overture Maps | Name, website, city, map point, general email. Render also runs this when it builds, at most once a month. |
 | `foursquare` | Foursquare OS Places | The same as Overture, from another source. Needs a free token from [places.foursquare.com](https://places.foursquare.com) in `FOURSQUARE_TOKEN`; then Render runs it once a month too. |
 | `pdl FILE` | [People Data Labs' free file](https://www.peopledatalabs.com/company-dataset), downloaded by hand | Name, website, size, industry, city |
-| `commoncrawl` | Common Crawl's list of website names | Companies with a name like `erp.acme.in` on an ordinary internet line |
+| `commoncrawl` | Common Crawl's list of website names | Companies all over India with a name like `erp.acme.in` on an ordinary internet line. Render runs it once a month, for 25 minutes at most. |
 | `file FILE` | Your own `.csv` or `.txt` | Websites, and names if there is a name column |
 | `dns --limit 5000` | Public DNS | Who runs the company's DNS and mail, such as GoDaddy, Hostinger or its own server |
 | `report` | | What is in the table |
