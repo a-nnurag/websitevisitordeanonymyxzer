@@ -10,7 +10,7 @@ import store
 
 FOLDER = Path(tempfile.mkdtemp())
 URL = os.environ.get("TEST_DATABASE_URL")
-for name in ("DATABASE_URL", "DASHBOARD_PASSWORD", "BEHIND_PROXY", "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "OWNER_EMAILS", "RENDER", "PUBLIC_URL"):
+for name in ("DATABASE_URL", "DASHBOARD_PASSWORD", "BEHIND_PROXY", "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "OWNER_EMAILS", "RENDER", "PUBLIC_URL", "FOURSQUARE_TOKEN"):
     os.environ.pop(name, None)  # never test against real settings or the real database
 
 

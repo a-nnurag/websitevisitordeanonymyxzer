@@ -25,6 +25,7 @@ Enter them on Render under Environment, never in the code.
 | `DATABASE_URL` | Permanent storage. Make a free project on neon.com and copy the **pooled** connection string (the host contains `-pooler`). |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Google sign-in. In the Google Cloud console: Google Auth Platform, create a client of type "Web application", and add the redirect addresses `https://YOUR-APP.onrender.com/login/google/callback` and `http://localhost:5000/login/google/callback`. Choose the audience "External". We ask only for the email address, so any Google user can sign in without the app being published or verified. |
 | `OWNER_EMAILS` | Google accounts that may add websites, comma separated. Without it nobody can. |
+| `FOURSQUARE_TOKEN` | Foursquare as an extra source of companies. |
 | `PUBLIC_URL` | Your address, if it is not the Render one (ngrok or your own domain). |
 
 ## How the code is organised
@@ -61,6 +62,7 @@ The visitor clicks "Confirm your company" and signs in. A Google Workspace accou
 | Command | Source | What it adds |
 |---|---|---|
 | `overture` | Overture Maps | Name, website, city, map point, general email. Render also runs this when it builds, at most once a month. |
+| `foursquare` | Foursquare OS Places | The same as Overture, from another source. Needs a free token from [places.foursquare.com](https://places.foursquare.com) in `FOURSQUARE_TOKEN`; then Render runs it once a month too. |
 | `pdl FILE` | [People Data Labs' free file](https://www.peopledatalabs.com/company-dataset), downloaded by hand | Name, website, size, industry, city |
 | `commoncrawl` | Common Crawl's list of website names | Companies with a name like `erp.acme.in` on an ordinary internet line |
 | `file FILE` | Your own `.csv` or `.txt` | Websites, and names if there is a name column |

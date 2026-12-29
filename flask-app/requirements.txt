@@ -2,4 +2,5 @@ flask
 gunicorn
 psycopg[binary]
 pyarrow
+pyiceberg
 tzdata

@@ -1,6 +1,7 @@
 """Fill the companies table from free, open sources. Only companies in and around Delhi (NCR) are kept.
 
 python3 import_companies.py overture                 Overture Maps: name, website, city, map point, general email
+python3 import_companies.py foursquare               Foursquare OS Places: the same, needs a free token in FOURSQUARE_TOKEN
 python3 import_companies.py pdl companies.csv.zip    People Data Labs' free company file: name, website, size, industry, city
 python3 import_companies.py commoncrawl              names like erp.acme.in that sit on an ordinary internet line (the office trick, backwards)
 python3 import_companies.py file my_list.csv         your own list: a .txt with one website per line, or a .csv with a website column
@@ -10,12 +11,14 @@ python3 import_companies.py report                   what is in the table
 They write to the database that the app uses: Neon when DATABASE_URL is set, otherwise visitors.db.
 Running one again adds what is new. Companies only: emails that look like a person's are skipped.
 
-Credits: Overture Maps Foundation (CDLA Permissive 2.0 and Apache 2.0), People Data Labs (CC BY 4.0), Common Crawl.
+Credits: Overture Maps Foundation (CDLA Permissive 2.0 and Apache 2.0), Foursquare OS Places (Apache 2.0),
+People Data Labs (CC BY 4.0), Common Crawl.
 """
 import argparse
 import csv
 import gzip
 import io
+import os
 import re
 import sys
 import time
@@ -55,7 +58,7 @@ def monthly(source):
         last = store.imports(con).get(source)
     if last and last["finished_at"] > store.in_days(-MONTHLY_DAYS):
         return f"still fresh, {last['companies']} companies"
-    return SOURCES[source]()
+    return SOURCES[source]()  # it notes the date itself, once it has really finished
 
 
 def general_email(emails, domain):
@@ -89,11 +92,13 @@ def overture(files=None):
     found = []
     for batch in files.to_batches(columns=columns, filter=here, batch_size=5000):
         found += [r for r in map(overture_company, batch.to_pylist()) if r]
+    return save("overture", one_place_each(found))
+
+
+def one_place_each(found):
+    """A company with many branches keeps its name and website, but not the place of one branch."""
     branches = Counter(r["domain"] for r in found)
-    for r in found:
-        if branches[r["domain"]] > MANY_BRANCHES:
-            r.update(lat=None, lon=None, city=None)
-    return save("overture", found)
+    return [{**r, "lat": None, "lon": None, "city": None} if branches[r["domain"]] > MANY_BRANCHES else r for r in found]
 
 
 def overture_company(place):
@@ -107,6 +112,41 @@ def overture_company(place):
     row.update(lat=(box["ymin"] + box["ymax"]) / 2, lon=(box["xmin"] + box["xmax"]) / 2, city=address.get("locality"),
                industry=(place.get("basic_category") or "").replace("_", " ").capitalize() or None,
                email=general_email(place.get("emails"), row["domain"]))
+    return row
+
+
+# ---- Foursquare OS Places: an Iceberg table, so only the needed columns and parts are read
+
+FOURSQUARE = {"type": "rest", "uri": "https://catalog.h3-hub.foursquare.com/iceberg", "warehouse": "places"}
+FOURSQUARE_TABLE = "datasets.places_os"
+OFFICE_KINDS = ("Business and Professional Services", "Health and Medicine", "Community and Government > Education")
+BAD_FLAGS = {"closed", "duplicate", "delete", "privatevenue", "inappropriate", "doesnt_exist"}
+
+
+def foursquare(table=None):
+    from pyiceberg.expressions import And, GreaterThanOrEqual, LessThanOrEqual, NotNull
+    if table is None:
+        from pyiceberg.catalog import load_catalog
+        token = os.environ.get("FOURSQUARE_TOKEN")
+        if not token:
+            return "skipped, FOURSQUARE_TOKEN is not set"
+        table = load_catalog("places", token=token, **FOURSQUARE).load_table(FOURSQUARE_TABLE)
+    here = And(GreaterThanOrEqual("longitude", WEST), LessThanOrEqual("longitude", EAST),
+               GreaterThanOrEqual("latitude", SOUTH), LessThanOrEqual("latitude", NORTH), NotNull("website"))
+    scan = table.scan(row_filter=here, selected_fields=("name", "latitude", "longitude", "locality", "website", "email", "date_closed",
+                                                        "fsq_category_labels", "unresolved_flags"))
+    found = [r for batch in scan.to_arrow_batch_reader() for r in map(foursquare_company, batch.to_pylist()) if r]
+    return save("foursquare", one_place_each(found))
+
+
+def foursquare_company(place):
+    kinds = place.get("fsq_category_labels") or []
+    if place.get("date_closed") or BAD_FLAGS & set(place.get("unresolved_flags") or []) or (kinds and not kinds[0].startswith(OFFICE_KINDS)):
+        return None
+    row = companies.company(place["website"], place.get("name"))
+    if row:
+        row.update(lat=float(place["latitude"]), lon=float(place["longitude"]), city=place.get("locality"),
+                   industry=kinds[0].split(" > ")[-1] if kinds else None, email=general_email([place.get("email")], row["domain"]))
     return row
 
 
@@ -227,7 +267,7 @@ def report():
     return "\n".join(out)
 
 
-SOURCES = {"overture": overture, "pdl": pdl, "commoncrawl": commoncrawl, "file": from_file, "report": report, "dns": companies.update_dns}
+SOURCES = {"overture": overture, "foursquare": foursquare, "pdl": pdl, "commoncrawl": commoncrawl, "file": from_file, "report": report, "dns": companies.update_dns}
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)

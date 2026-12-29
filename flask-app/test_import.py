@@ -72,6 +72,31 @@ assert office.lookup(here, "Asia/Kolkata", near=visits.companies_near) is None
 office.fetch = lambda lat, lon: [{"name": "Acme Foods Pvt Ltd", "office": "company"}]
 assert office.lookup(here, "Asia/Kolkata", near=visits.companies_near)["name"] == "Acme Foods"  # the same company in both
 
+# ---- Foursquare
+def venue(name, site, kinds=("Business and Professional Services > Technology Business",), **other):
+    return {"name": name, "website": site, "latitude": 28.55, "longitude": 77.35, "locality": "Noida", "email": None, "date_closed": None,
+            "fsq_category_labels": list(kinds), "unresolved_flags": None, **other}
+
+
+class Table:  # answers like a pyiceberg table
+    def scan(self, row_filter, selected_fields):
+        assert set(venue("", "")) == set(selected_fields) and "longitude" in str(row_filter)
+        return self
+
+    def to_arrow_batch_reader(self):
+        return pa.Table.from_pylist([
+            venue("Kappa Tech", "http://www.kappa.in", email="hello@kappa.in"), venue("ACME", "acme.in"), venue("Cafe", "cafe2.in", ["Dining and Drinking > Cafe"]),
+            venue("Gone", "gone.in", date_closed="2024-01-01"), venue("Twice", "twice.in", unresolved_flags=["duplicate"]),
+            venue("A School", "school.in", ["Community and Government > Education > High School"]), venue("No kind", "nokind.in", [])]).to_batches()
+
+
+assert imp.foursquare() == "skipped, FOURSQUARE_TOKEN is not set" and "foursquare" not in str(imp.report())
+assert imp.foursquare(Table()) == "4 companies"
+r = rows()
+assert {"kappa.in", "school.in", "nokind.in"} <= set(r) and not {"cafe2.in", "gone.in", "twice.in"} & set(r)
+assert (r["kappa.in"]["industry"], r["kappa.in"]["email"], r["acme.in"]["name"], r["acme.in"]["sources"]) == (
+    "Technology Business", "hello@kappa.in", "Acme Foods", "foursquare,overture")
+
 # ---- People Data Labs, still zipped
 text = ("country,founded,id,industry,linkedin_url,locality,name,region,size,website\n"
         "india,2015,1,food production,x,noida,acme foods,uttar pradesh,11-50,acme.in\nindia,,2,,,mumbai,far co,maharashtra,1-10,far.in\n"
@@ -81,7 +106,7 @@ with zipfile.ZipFile(FOLDER / "pdl.csv.zip", "w") as z:
     z.writestr("companies.csv", text)
 assert imp.pdl(FOLDER / "pdl.csv.zip") == "2 companies"
 r = rows()
-assert r["dt.co.in"]["name"] == "Delhi Traders" and r["acme.in"]["size"] == "11-50" and r["acme.in"]["sources"] == "overture,pdl"
+assert r["dt.co.in"]["name"] == "Delhi Traders" and r["acme.in"]["size"] == "11-50" and r["acme.in"]["sources"] == "foursquare,overture,pdl"
 
 # ---- own list
 (FOLDER / "own.csv").write_text("Name,EMAIL_ADDR,Website\nA,a@gmail.com,\nB,b@own1.in,\nC,x@other.com,https://own2.io\n", encoding="utf-8")

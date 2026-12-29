@@ -158,6 +158,7 @@ def update_everything():
     if os.environ.get("RENDER"):  # large downloads, so not on every run on a laptop
         jobs.append(("Prefix2Org", lambda: prefix2org.build_latest(rir="APNIC")))
         jobs.append(("Overture places", lambda: import_companies.monthly("overture")))
+        jobs.append(("Foursquare places", lambda: import_companies.monthly("foursquare")))
     jobs += [("company DNS", update_dns), ("office lines", lambda: office_hosts.run(limit=20, seconds=90))]  # the rest: daily update
     for name, job in jobs:
         try:
