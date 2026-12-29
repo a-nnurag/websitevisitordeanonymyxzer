@@ -117,7 +117,8 @@ def overture_company(place):
 
 # ---- Foursquare OS Places: an Iceberg table, so only the needed columns and parts are read
 
-FOURSQUARE = {"type": "rest", "uri": "https://catalog.h3-hub.foursquare.com/iceberg", "warehouse": "places"}
+FOURSQUARE = {"type": "rest", "uri": "https://catalog.h3-hub.foursquare.com/iceberg", "warehouse": "places",
+              "header.content-type": "application/vnd.api+json", "rest-metrics-reporting-enabled": "false"}  # as places.foursquare.com says
 FOURSQUARE_TABLE = "datasets.places_os"
 OFFICE_KINDS = ("Business and Professional Services", "Health and Medicine", "Community and Government > Education")
 BAD_FLAGS = {"closed", "duplicate", "delete", "privatevenue", "inappropriate", "doesnt_exist"}
