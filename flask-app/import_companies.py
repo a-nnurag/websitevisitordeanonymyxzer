@@ -1,7 +1,8 @@
-"""Fill the companies table from free, open sources. Companies in and around Delhi (NCR), except commoncrawl: all of India.
+"""Fill the companies table from free, open sources. Companies in and around Delhi (NCR), except colleges and commoncrawl: all of India.
 
 python3 import_companies.py overture                 Overture Maps: name, website, city, map point, general email
 python3 import_companies.py foursquare               Foursquare OS Places: the same, needs a free token in FOURSQUARE_TOKEN
+python3 import_companies.py colleges                 colleges and universities all over India, from an open list and Overture
 python3 import_companies.py pdl companies.csv.zip    People Data Labs' free company file: name, website, size, industry, city
 python3 import_companies.py commoncrawl              names like erp.acme.in that sit on an ordinary internet line (the office trick, backwards)
 python3 import_companies.py file my_list.csv         your own list: a .txt with one website per line, or a .csv with a website column
@@ -12,7 +13,7 @@ They write to the database that the app uses: Neon when DATABASE_URL is set, oth
 Running one again adds what is new. Companies only: emails that look like a person's are skipped.
 
 Credits: Overture Maps Foundation (CDLA Permissive 2.0 and Apache 2.0), Foursquare OS Places (Apache 2.0),
-People Data Labs (CC BY 4.0), Common Crawl.
+People Data Labs (CC BY 4.0), Common Crawl, university-domains-list by Hipo (MIT).
 """
 import argparse
 import csv
@@ -38,6 +39,7 @@ CITIES = {"delhi", "new delhi", "noida", "greater noida", "ghaziabad", "gurgaon"
 GENERAL_EMAIL = re.compile(r"(info|contact|contactus|sales|hello|office|admin|support|help|care|enquiry|enquiries|inquiry|query|mail|hr|careers"
                            r"|accounts|marketing|business|service|customercare|reception|exports?|purchase)\d*", re.I)
 MONTHLY_DAYS = 30
+RULES_CHANGED = "2026-12-30T15:00:00"  # raise this when the rules below change, so that every source is read once more
 
 
 def save(source, rows):
@@ -46,7 +48,8 @@ def save(source, rows):
     for r in rows:
         if r:
             old = unique.get(r["domain"])
-            unique[r["domain"]] = {**r, **{k: v for k, v in old.items() if v not in (None, "")}} if old else r
+            unique[r["domain"]] = {**r, **{k: v for k, v in old.items() if v not in (None, "")},
+                                   "name": companies.best_name([old["name"], r["name"]], r["domain"])} if old else r
     with store.connect() as con:
         count = store.save_companies(con, unique.values(), source)
         store.save_import(con, source, count)
@@ -57,7 +60,7 @@ def monthly(source):
     """For the build on Render: large sources change once a month at most."""
     with store.connect() as con:
         last = store.imports(con).get(source)
-    if last and last["finished_at"] > store.in_days(-MONTHLY_DAYS):
+    if last and last["finished_at"] > max(RULES_CHANGED, store.in_days(-MONTHLY_DAYS)):
         return f"still fresh, {last['companies']} companies"
     return SOURCES[source]()  # it notes the date itself, once it has really finished
 
@@ -79,21 +82,25 @@ MANY_BRANCHES = 5  # a bank with 40 branches has no single location
 
 
 def overture(files=None):
+    return save("overture", one_place_each([r for p in overture_places((WEST, EAST, SOUTH, NORTH), files) if (r := overture_company(p))]))
+
+
+def overture_places(box, files=None):
+    """Every place inside the box, one at a time."""
     import pyarrow.compute as pc
     import pyarrow.dataset as ds
+    west, east, south, north = box
     if files is None:
         from pyarrow import fs
         s3 = fs.S3FileSystem(anonymous=True, region="us-west-2")
         releases = [f.base_name for f in s3.get_file_info(fs.FileSelector(BUCKET)) if re.match(r"\d{4}-\d\d-\d\d", f.base_name)]
         files = ds.dataset(f"{BUCKET}/{max(releases)}/theme=places/type=place/", filesystem=s3, format="parquet")
-    # The file is sorted by place, so this reads only the parts around Delhi and not all 88 million rows.
-    here = ((pc.field("bbox", "xmin") >= WEST) & (pc.field("bbox", "xmax") <= EAST)
-            & (pc.field("bbox", "ymin") >= SOUTH) & (pc.field("bbox", "ymax") <= NORTH))
+    # The file is sorted by place, so this reads only the parts around the box and not all 88 million rows.
+    here = ((pc.field("bbox", "xmin") >= west) & (pc.field("bbox", "xmax") <= east)
+            & (pc.field("bbox", "ymin") >= south) & (pc.field("bbox", "ymax") <= north))
     columns = [c for c in ("names", "taxonomy", "basic_category", "websites", "emails", "addresses", "bbox") if c in files.schema.names]
-    found = []
     for batch in files.to_batches(columns=columns, filter=here, batch_size=5000):
-        found += [r for r in map(overture_company, batch.to_pylist()) if r]
-    return save("overture", one_place_each(found))
+        yield from batch.to_pylist()
 
 
 def one_place_each(found):
@@ -114,6 +121,30 @@ def overture_company(place):
                industry=(place.get("basic_category") or "").replace("_", " ").capitalize() or None,
                email=general_email(place.get("emails"), row["domain"]))
     return row
+
+
+# ---- colleges and universities, all of India
+
+INDIA = (68.0, 97.5, 6.5, 37.2)  # a box, so the neighbours are taken out by the country in the address
+UNIVERSITIES = "https://raw.githubusercontent.com/Hipo/university-domains-list/master/world_universities_and_domains.json"
+ACADEMIC = (".ac.in", ".edu.in", ".res.in", ".edu")
+
+
+def colleges(files=None):
+    places = (overture_company(p) for p in overture_places(INDIA, files)
+              if p.get("websites") and (p.get("addresses") or [{}])[0].get("country") == "IN" and is_college(p))
+    count = save("colleges", one_place_each([r for r in places if r]))
+    official = []
+    for u in office_hosts.get_json(UNIVERSITIES):
+        for domain in u["domains"] if u["alpha_two_code"] == "IN" else ():
+            row = companies.company(domain, industry="College university")
+            if row:
+                official.append({**row, "name": " ".join(u["name"].split()), "name_from": "official"})
+    return f"{count} from Overture, {save('universities', official)} with an official name"
+
+
+def is_college(place):
+    return place.get("basic_category") == "college_university" or (companies.domain_of(place["websites"][0]) or "").endswith(ACADEMIC)
 
 
 # ---- Foursquare OS Places: an Iceberg table, so only the needed columns and parts are read
@@ -273,7 +304,7 @@ def report():
     return "\n".join(out)
 
 
-SOURCES = {"overture": overture, "foursquare": foursquare, "pdl": pdl, "commoncrawl": commoncrawl, "file": from_file, "report": report, "dns": companies.update_dns}
+SOURCES = {"overture": overture, "foursquare": foursquare, "colleges": colleges, "pdl": pdl, "commoncrawl": commoncrawl, "file": from_file, "report": report, "dns": companies.update_dns}
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)

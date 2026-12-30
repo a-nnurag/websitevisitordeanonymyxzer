@@ -13,6 +13,7 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlparse
 
+import evidence
 import store
 
 YC_URL = "https://yc-oss.github.io/api/companies/all.json"
@@ -62,13 +63,31 @@ def guess_name(domain):
     return domain.split(".")[0].replace("-", " ").title()
 
 
+# Words of a place inside an organisation: 'Department of Chemistry, Ashoka University' is not what ashoka.edu.in is called.
+PART = re.compile(r"\b(department|dept|school of|faculty|cent(?:er|re)|hostel|library|gate|block|auditorium|canteen|cafeteria|alumni|online"
+                  r"|admissions?|cell|lab|laboratory|parking|stadium|ground|office of|branch|atm)\b", re.I)
+
+
+def name_quality(name, domain):
+    """2 = belongs to the domain and is the whole organisation, 1 = one of the two, 0 = neither."""
+    label = domain.split(".")[0].replace("-", "")
+    related = evidence.same_company(name, domain) or any(len(w) >= 3 and w in label for w in evidence.words(name))
+    return int(related) + (not PART.search(name))
+
+
+def best_name(names, domain):
+    """The first name, unless a later one is clearly better. Also tries the parts: 'School of Law, Bennett University' has the answer in it."""
+    options = [n for name in names for n in [name, *(x.strip() for x in re.split(r"[,|]", name) if evidence.looks_like_org(x) and " " in x.strip())]]
+    return max(options, key=lambda n: name_quality(n, domain))
+
+
 def company(website, name=None, **details):
     """One row for the companies table, or None if there is no usable website."""
     domain = main_domain(domain_of(website))
     name = " ".join((name or "").split())[:120]
     if not domain:
         return None
-    return {"domain": domain, "name": name or guess_name(domain), "name_from": "source" if name else "guess", **details}
+    return {"domain": domain, "name": best_name([name], domain) if name else guess_name(domain), "name_from": "source" if name else "guess", **details}
 
 
 # ---- DNS
@@ -159,6 +178,7 @@ def update_everything():
         jobs.append(("Prefix2Org", lambda: prefix2org.build_latest(rir="APNIC")))
         jobs.append(("Overture places", lambda: import_companies.monthly("overture")))
         jobs.append(("Foursquare places", lambda: import_companies.monthly("foursquare")))
+        jobs.append(("Indian colleges", lambda: import_companies.monthly("colleges")))
         jobs.append(("Common Crawl office names", lambda: import_companies.monthly("commoncrawl")))
     jobs += [("company DNS", update_dns), ("office lines", lambda: office_hosts.run(limit=20, seconds=90))]  # the rest: daily update
     for name, job in jobs:

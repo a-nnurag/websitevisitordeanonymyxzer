@@ -61,6 +61,23 @@ def same_company(a, b):
     return x == y or (len(x) >= 3 and x == initials(b)) or (len(y) >= 3 and y == initials(a))
 
 
+def is_domain(text):
+    return bool(re.fullmatch(r"([a-z0-9-]+\.)+[a-z][a-z0-9-]+", (text or "").strip().lower()))
+
+
+def same_clue(a, b):
+    """Do two clues mean the same organisation? c["name"] is what our companies table calls a website (added in visits.py)."""
+    if any(same_company(x, y) for x in {a["company"], a.get("name")} for y in {b["company"], b.get("name")}):
+        return True
+    # Registry: 'Indian Institute Of Technology, Kharagpur, India'. Our table: 'Indian Institute of Technology, Kharagpur'.
+    # Only with a known website on one side, and with a long name, so that two similar names never become one by chance.
+    for site, other in ((a, b), (b, a)):
+        name = set(words(site.get("name"))) - LEGAL
+        if len(name) >= 4 and not is_domain(other["company"]) and name <= set(words(other["company"])):
+            return True
+    return False
+
+
 def is_operator(name):
     """ISP, cloud, registry or placeholder: not an employer."""
     w = words(name)
@@ -79,20 +96,26 @@ def clue(company, level, kind, reason):
 def rank(clues, top=3):
     """The likeliest companies, best first. Highest confidence wins, then the number of clues that agree.
 
-    -> [{rank, company, level, label, reasons, tied}]; tied = another company has exactly the same strength, so the order is arbitrary.
+    -> [{rank, company, website, level, label, reasons, tied}]; tied = another company has exactly the same strength, so the order is arbitrary.
     """
     groups = []
     for c in sorted(clues, key=lambda c: -LEVELS[c["level"]]):  # stable: equal clues keep their order
-        group = next((g for g in groups if same_company(g[0]["company"], c["company"])), None)
+        group = next((g for g in groups if same_clue(g[0], c)), None)
         if group:
             group.append(c)
         else:
             groups.append([c])
     strength = lambda g: (LEVELS[g[0]["level"]], len(g))
     groups.sort(key=strength, reverse=True)
-    return [{"rank": n, "company": g[0]["company"], "level": g[0]["level"],
+    return [{"rank": n, "company": g[0]["company"] if is_domain(g[0]["company"]) else name_of(g), "level": g[0]["level"],
+             "website": next((c["company"] for c in g if is_domain(c["company"])), None),
              "label": g[0]["level"] if g[0]["level"] in ("verified", "possible") else f"{g[0]['level']} confidence", "reasons": [c["reason"] for c in g],
              "tied": sum(strength(x) == strength(g) for x in groups) > 1} for n, g in enumerate(groups[:top], 1)]
+
+
+def name_of(group):
+    """The name from our companies table if there is one: tidier than the registry's."""
+    return next((c["name"] for c in group if c.get("name")), group[0]["company"])
 
 
 def decide(clues):
@@ -103,10 +126,10 @@ def decide(clues):
     top = max(LEVELS[c["level"]] for c in clues)
     best = [c for c in clues if LEVELS[c["level"]] == top]
     first = best[0]
-    if any(not same_company(first["company"], c["company"]) for c in best[1:]):
+    if any(not same_clue(first, c) for c in best[1:]):
         out["conflict"] = True
         out["reasons"] = [c["reason"] for c in best]
         return out
-    agree = [c for c in clues if same_company(first["company"], c["company"])]
+    agree = [c for c in clues if same_clue(first, c)]
     out.update(company=first["company"], level=first["level"], reasons=[c["reason"] for c in agree])
     return out

@@ -189,21 +189,27 @@ def load(con, site_id, browser_id=None, use_learned=True):
                "ranges": store.company_ranges(con), "domains": store.companies(con, [d for v in rows if v["rdns_ok"] for d in parents(v["rdns"])])}
     for v in rows:
         v["claims"] = by_visit.get(v["id"], [])
-        v["evidence"] = evidence.decide(company_clues(v, context))
-        v["evidence"]["known"] = any(c["level"] != "possible" for c in v["evidence"]["ranking"])
-    known = store.companies(con, [c["company"] for v in rows for c in v["evidence"]["ranking"]])
+        v["clues"] = company_clues(v, context)
+    known = store.companies(con, [c["company"] for v in rows for c in v["clues"] if evidence.is_domain(c["company"])])
     for v in rows:
+        clues = v.pop("clues")
+        for c in clues:
+            if c["company"] in known and known[c["company"]]["name_from"] != "guess":
+                c["name"] = known[c["company"]]["name"]
+        v["evidence"] = evidence.decide(clues)
+        v["evidence"]["known"] = any(c["level"] != "possible" for c in v["evidence"]["ranking"])
         for c in v["evidence"]["ranking"]:
-            c["about"] = about(known.get(c["company"]))
+            c["about"] = about(known.get(c["website"]), c["company"])
     return rows
 
 
-def about(company):
+def about(company, shown):
     """A short line about a company in our table: 'Acme Foods, Food production, 11-50 people, Noida'."""
     if not company:
         return None
     size = f"{company['size']} people" if company["size"] else None
-    return ", ".join(x for x in (company["name"], company["industry"], size, company["city"]) if x)
+    other = company["domain"] if shown == company["name"] else company["name"]
+    return ", ".join(x for x in (other, company["industry"], size, company["city"]) if x)
 
 
 def parents(host):

@@ -272,6 +272,7 @@ def office_checks(con):
 # ---- companies
 
 COMPANY = ("domain", "name", "name_from", "city", "lat", "lon", "size", "industry", "email", "sources", "updated_at")
+NAME_FROM = ("guess", "source", "official")  # how much a name is worth, best last
 BATCH = 400  # rows per statement
 
 
@@ -285,12 +286,16 @@ def _in_batches(items, size=BATCH):
 
 
 def merged(old, new):
-    """Two sources about one company. What we already know stays; empty fields are filled. A real name beats a guessed one."""
+    """Two sources about one company. What we already know stays; empty fields are filled. An official name beats a source's, which beats a guess."""
     if not old:
         return new
+    from companies import best_name  # here, because companies.py imports this file
     row = {k: old[k] if old.get(k) not in (None, "") else new.get(k) for k in COMPANY}
-    if old["name_from"] == "guess" and new["name_from"] == "source":
-        row.update(name=new["name"], name_from="source")
+    before, after = NAME_FROM.index(old["name_from"]), NAME_FROM.index(new["name_from"])
+    if after > before:
+        row.update(name=new["name"], name_from=new["name_from"])
+    elif after == before:
+        row["name"] = best_name([old["name"], new["name"]], old["domain"])
     row["sources"] = ",".join(sorted(set(old["sources"].split(",")) | set(new["sources"].split(","))))
     row["updated_at"] = new["updated_at"]
     return row

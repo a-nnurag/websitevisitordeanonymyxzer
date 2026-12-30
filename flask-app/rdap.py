@@ -6,6 +6,7 @@ Registry answers also list staff names, emails and phone numbers. We read past t
 """
 import ipaddress
 import json
+import re
 import sys
 import time
 import urllib.error
@@ -75,7 +76,7 @@ def parse(data, ip):
     except (KeyError, ValueError, TypeError):
         return None
     kind = str(data.get("type") or "")
-    holder = (_description(data) or _registrant(data) or "")[:120]
+    holder = re.sub(r"\s*,\s*", ", ", _description(data) or _registrant(data) or "")[:120]
     size = int(end) - int(start) + 1
     if holder and not evidence.looks_like_org(holder) and not evidence.is_operator(holder) \
             and size < (256 if start.version == 4 else 2 ** 80):

@@ -73,7 +73,56 @@ assert office.lookup(here, "Asia/Kolkata", near=visits.companies_near) == {
 office.fetch = lambda lat, lon: [{"name": "Acme Foods Pvt Ltd", "office": "company"}]
 assert office.lookup(here, "Asia/Kolkata", near=visits.companies_near)["name"] == "Acme Foods"  # the same company in both
 
+# ---- colleges
+best = companies.best_name
+assert best(["Department of Chemistry Ashoka University", "Ashoka University"], "ashoka.edu.in") == "Ashoka University"
+assert best(["School of Computer Science Engg and Technology, Bennett University, India"], "bennett.edu.in") == "Bennett University"
+assert best(["Acme Foods Pvt Ltd", "ACME"], "acme.in") == "Acme Foods Pvt Ltd" and best(["Library Gate"], "x.in") == "Library Gate"  # no better one
+new_database("colleges")
+with store.connect() as con:
+    store.save_companies(con, [companies.company("ashoka.edu.in", "Department of Chemistry Ashoka University", city="Sonipat")], "overture")
+college = lambda name, site, country="IN", kind="college_university": {**place(name, site, lon=87.3, lat=22.3), "basic_category": kind, "addresses": [{"locality": "Town", "country": country}]}
+pq.write_table(pa.Table.from_pylist([college("Hostel 5", "iitkgp.ac.in"), college("Small Private College", "spc.org"), college("Dhaka College", "dc.edu.bd", "BD"),
+                                     college("A Shop", "shop.in", kind="store"), college("Law Dept", "law.edu.in", kind="school")]), FOLDER / "india.parquet")
+real_get = office_hosts.get_json
+office_hosts.get_json = lambda url: [{"alpha_two_code": "IN", "name": n, "domains": [d]} for n, d in (
+    ("Indian Institute of Technology,  Kharagpur", "iitkgp.ac.in"), ("Ashoka University", "ashoka.edu.in"),
+    ("Maulana Azad National Institute of Technology Bhopal", "manit.ac.in"))] + [{"alpha_two_code": "US", "name": "MIT", "domains": ["mit.edu"]}]
+assert imp.colleges(ds.dataset(FOLDER / "india.parquet")) == "3 companies from Overture, 3 companies with an official name"
+office_hosts.get_json = real_get
+r = rows()
+assert set(r) == {"iitkgp.ac.in", "spc.org", "law.edu.in", "ashoka.edu.in", "manit.ac.in"}
+assert (r["ashoka.edu.in"]["name"], r["ashoka.edu.in"]["city"]) == ("Ashoka University", "Sonipat") and r["iitkgp.ac.in"]["name"] == "Indian Institute of Technology, Kharagpur"
+
+# a visitor on a campus: the registry's name and the college's website are one answer, not two
+import evidence
+def registry(name):
+    return {"holder": name, "operator": evidence.is_operator(name), "start": "", "end": "", "type": ""}
+
+
+CAMPUS = {"203.110.245.60": ("Indian Institute Of Technology, Kharagpur, India", "erp.iitkgp.ac.in"),
+          "14.139.241.85": ("Maulana Azad National Institute of Technology.Mata Mandir.Bhopal.M.P", "erp.manit.ac.in"),
+          "14.139.241.99": ("Indian Institute Of Technology, Bombay", "hrms.iitkgp.ac.in")}  # another IIT must stay another IIT
+real_look_up = visits.look_up
+visits.look_up = lambda ip, location=None, zone=None: (ip, {"location": None, "rdns": None, "rdns_ok": False, "ipinfo": {"query": ip, "mobile": False},
+                                                           "rdap": registry(CAMPUS[ip][0]), "prefix2org": None, "network": None, "office": None})
+with store.connect() as con:
+    for ip, (_, host) in CAMPUS.items():
+        store.add_office_lines(con, companies.main_domain(host), [(ip, host)], 35)
+got = {}
+for ip in CAMPUS:
+    client = app.app.test_client()
+    got[ip] = client.post("/collect", json={"attrs": {}}, environ_base={"REMOTE_ADDR": ip}).json["company"]["ranking"]
+one = got["203.110.245.60"]
+assert [(c["company"], c["website"], c["level"], len(c["reasons"])) for c in one] == [("Indian Institute of Technology, Kharagpur", "iitkgp.ac.in", "medium", 2)], one
+assert one[0]["about"].startswith("iitkgp.ac.in, College university")
+assert [c["website"] for c in got["14.139.241.85"]] == ["manit.ac.in"] and len(got["14.139.241.99"]) == 2, got
+visits.look_up = real_look_up
+
 # ---- Foursquare
+new_database("foursquare")
+with store.connect() as con:
+    store.save_companies(con, [companies.company("acme.in", "Acme Foods")], "overture")
 def venue(name, site, kinds=("Business and Professional Services > Technology Business",), **other):
     return {"name": name, "website": site, "latitude": 28.55, "longitude": 77.35, "locality": "Noida", "email": None, "date_closed": None,
             "fsq_category_labels": list(kinds), "unresolved_flags": None, **other}
