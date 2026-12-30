@@ -65,7 +65,7 @@ def guess_name(domain):
 
 # Words of a place inside an organisation: 'Department of Chemistry, Ashoka University' is not what ashoka.edu.in is called.
 PART = re.compile(r"\b(department|dept|school of|faculty|cent(?:er|re)|hostel|library|gate|block|auditorium|canteen|cafeteria|alumni|online"
-                  r"|admissions?|cell|lab|laboratory|parking|stadium|ground|office of|branch|atm)\b", re.I)
+                  r"|admissions?|placements?|cell|lab|laboratory|parking|stadium|ground|office of|branch|atm)\b", re.I)
 
 
 def name_quality(name, domain):

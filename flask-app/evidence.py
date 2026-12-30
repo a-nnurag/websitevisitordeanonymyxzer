@@ -114,8 +114,8 @@ def rank(clues, top=3):
 
 
 def name_of(group):
-    """The name from our companies table if there is one: tidier than the registry's."""
-    return next((c["name"] for c in group if c.get("name")), group[0]["company"])
+    """An official name from our companies table if there is one, otherwise what the clue says (the registry's name)."""
+    return next((c["name"] for c in group if c.get("official")), group[0]["company"])
 
 
 def decide(clues):

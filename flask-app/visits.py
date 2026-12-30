@@ -195,7 +195,7 @@ def load(con, site_id, browser_id=None, use_learned=True):
         clues = v.pop("clues")
         for c in clues:
             if c["company"] in known and known[c["company"]]["name_from"] != "guess":
-                c["name"] = known[c["company"]]["name"]
+                c["name"], c["official"] = known[c["company"]]["name"], known[c["company"]]["name_from"] == "official"
         v["evidence"] = evidence.decide(clues)
         v["evidence"]["known"] = any(c["level"] != "possible" for c in v["evidence"]["ranking"])
         for c in v["evidence"]["ranking"]:

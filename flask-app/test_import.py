@@ -115,6 +115,9 @@ for ip in CAMPUS:
     got[ip] = client.post("/collect", json={"attrs": {}}, environ_base={"REMOTE_ADDR": ip}).json["company"]["ranking"]
 one = got["203.110.245.60"]
 assert [(c["company"], c["website"], c["level"], len(c["reasons"])) for c in one] == [("Indian Institute of Technology, Kharagpur", "iitkgp.ac.in", "medium", 2)], one
+iiest = evidence.rank([evidence.clue("Indian Institute of Engineering Science and Technology, Shibpur", "medium", "registry", ""),
+                       {**evidence.clue("iiests.ac.in", "low", "hostname", ""), "name": "IIEST Shibpur Placements", "official": False}])
+assert [(c["company"], c["website"]) for c in iiest] == [("Indian Institute of Engineering Science and Technology, Shibpur", "iiests.ac.in")]
 assert one[0]["about"].startswith("iitkgp.ac.in, College university")
 assert [c["website"] for c in got["14.139.241.85"]] == ["manit.ac.in"] and len(got["14.139.241.99"]) == 2, got
 visits.look_up = real_look_up
