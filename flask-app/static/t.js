@@ -5,11 +5,16 @@
 // Nothing is stored or sent until the visitor clicks Accept. Then: this page's path, the website they came from (name only),
 // and a random ID in a cookie of this website, which cannot follow anyone to another website.
 //
+// Two optional attributes:
+//   data-server="https://OUR-SERVER"   when the website serves its own copy of this file, so the question appears at once
+//   data-consent="given"               when the visitor already agreed somewhere else, such as testers who joined an experiment.
+//                                      Then there is no question. Never set it for visitors who were not asked.
+//
 // For the website's own code:
 //   visitorInsights.email("priya@acme.in")   after someone gives a work email in a form; only "acme.in" is sent
 //   visitorInsights.forget()                 delete this browser's data; put it behind a "Forget me" link
 (() => {
-  const script = document.currentScript, key = script.dataset.key, server = new URL(script.src).origin;
+  const script = document.currentScript, key = script.dataset.key, server = script.dataset.server || new URL(script.src).origin;
   const COOKIE = "visitor_insights", DAYS = 90;  // holds the random ID, or "no"
 
   const read = () => (document.cookie.match(`(?:^|; )${COOKIE}=([^;]*)`) || [])[1];
@@ -24,9 +29,17 @@
     return btoa(String.fromCharCode(...bytes)).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
   }
 
+  // One after the other, so a company never arrives before its visit. A free server may be asleep: try three times.
+  let queue = Promise.resolve();
   function send(what, extra) {
     const body = JSON.stringify({ key, id: agreed(), ...extra });
-    return fetch(`${server}/t/${what}`, { method: "POST", body, keepalive: true, credentials: "omit" }).catch(() => null);
+    const post = async (tries) => {
+      const answer = await fetch(`${server}/t/${what}`, { method: "POST", body, keepalive: true, credentials: "omit" }).catch(() => null);
+      if (answer?.ok || tries === 1) return answer?.ok ? answer : null;
+      await new Promise(done => setTimeout(done, 8000));
+      return post(tries - 1);
+    };
+    return (queue = queue.then(() => post(3)));
   }
 
   function visit() {
@@ -76,6 +89,7 @@
   };
 
   if (!key) console.warn("Visitor Insights: data-key is missing");
+  else if (script.dataset.consent === "given") { if (!agreed()) write(newId(), DAYS); visit(); }
   else if (agreed()) visit();
   else if (!read() && !navigator.globalPrivacyControl) ask();  // a browser that says "do not track me" is not even asked
 })();
