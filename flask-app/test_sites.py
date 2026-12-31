@@ -151,6 +151,23 @@ send("visit", page="/contact")
 assert asked == []  # the address was looked up for the page before
 visits.ip_info = normal
 
+visits.reverse_geocode, visits.office.lookup = lambda lat, lon: "Tower B, Sector 135, Noida, Uttar Pradesh, India", lambda *a: None
+send("location", location={"lat": 28.5, "lon": 77.4, "accuracy": 12}, zone="Asia/Kolkata")
+for bad in (None, "x", {"lat": 999, "lon": 1, "accuracy": 1}, {"lat": 1}):
+    assert send("location", location=bad).status_code == 204  # ignored, and the good one stays
+assert send("location", id="C" * 22, location={"lat": 1, "lon": 1, "accuracy": 1}).status_code == 204  # no visit: ignored
+with store.connect() as con:
+    newest, older = store.visits(con, 2)
+    assert newest["location"]["accuracy"] == 12 and newest["ipinfo"]["city"] == "Noida" and older["location"] is None
+    newest, older = visits.load(con, 2)
+    assert newest["place"] == older["place"] == newest["location"]  # same browser, same hour
+    far = [{"browser_id": 1, "time": "2026-01-01T10:00:00", "location": {"lat": 1}}, {"browser_id": 1, "time": "2026-01-01T12:00:00", "location": None},
+           {"browser_id": 2, "time": "2026-01-01T10:00:00", "location": None}]
+    visits.places(far)
+    assert [v["place"] for v in far] == [{"lat": 1}, None, None]  # too long ago, or somebody else
+page = text(owner.get("/sites/2"))
+assert "Tower B, Sector 135, Noida, Uttar Pradesh<small>shared by the visitor, within 12 m" in page and "guessed from the IP address" in page
+
 send("company", id=b, company="nobody.in")  # no visit yet: ignored
 send("company", company="gmail.com")
 send("visit", id=b, page="/<img>")

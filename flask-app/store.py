@@ -205,6 +205,12 @@ def save_visit(con, site_id, browser_id, ip, public_ip, details, page=None, refe
                    (site_id, browser_id, now(), ip, public_ip, page, referrer, fingerprint, matched, changes, json.dumps(details)))["id"]
 
 
+def add_location(con, visit, location, office):
+    """The visitor shared a location after this visit was saved."""
+    details = {**json.loads(visit["details"]), "location": location, "office": office}
+    con.execute("UPDATE visits SET details = ? WHERE id = ?", (json.dumps(details), visit["id"]))
+
+
 def visits(con, site_id, browser_id=None, limit=500):
     """Newest first, with the details unpacked."""
     only, params = (" AND browser_id = ?", (site_id, browser_id, limit)) if browser_id else ("", (site_id, limit))

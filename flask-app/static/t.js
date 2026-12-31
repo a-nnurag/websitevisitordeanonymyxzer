@@ -12,6 +12,7 @@
 //
 // For the website's own code:
 //   visitorInsights.email("priya@acme.in")   after someone gives a work email in a form; only "acme.in" is sent
+//   visitorInsights.location()               after a click on "Share my location"; the browser asks too. -> metres of accuracy, or null
 //   visitorInsights.forget()                 delete this browser's data; put it behind a "Forget me" link
 (() => {
   const script = document.currentScript, key = script.dataset.key, server = script.dataset.server || new URL(script.src).origin;
@@ -49,6 +50,20 @@
     return send("visit", { page: location.pathname, referrer });  // no ?query: it can hold personal data
   }
 
+  // The first answer is often rough, so listen for up to 10 seconds and keep the best. Stops there: never in the background.
+  function bestFix() {
+    return new Promise(done => {
+      if (!navigator.geolocation) return done(null);
+      let best = null, watch, timer;
+      const stop = () => { navigator.geolocation.clearWatch(watch); clearTimeout(timer); done(best); };
+      watch = navigator.geolocation.watchPosition(({ coords }) => {
+        timer ||= setTimeout(stop, 10000);  // counts from the first answer, not while the person reads the question
+        if (!best || coords.accuracy < best.accuracy) best = { lat: coords.latitude, lon: coords.longitude, accuracy: coords.accuracy };
+        if (best.accuracy < 30) stop();
+      }, stop, { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 });
+    });
+  }
+
   function ask() {
     const bar = document.createElement("div");
     bar.setAttribute("role", "dialog");
@@ -81,6 +96,11 @@
     email(address) {
       const domain = String(address).split("@")[1];
       return agreed() && domain ? send("company", { company: domain.trim() }) : Promise.resolve(null);
+    },
+    async location() {
+      const place = agreed() && await bestFix();
+      const saved = place && await send("location", { location: place, zone: Intl.DateTimeFormat().resolvedOptions().timeZone });
+      return saved ? Math.round(place.accuracy) : null;
     },
     async forget() {
       if (agreed()) await send("forget");

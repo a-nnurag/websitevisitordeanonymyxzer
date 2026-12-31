@@ -143,6 +143,19 @@ def visit():
     return done()
 
 
+@pages.post("/t/location")
+def location():
+    """The visitor pressed a "Share my location" button on the website, and allowed it in the browser."""
+    site, cookie_id, data = from_script()
+    place, office = visits.look_up_place(data.get("location"), data.get("zone"))
+    with store.connect() as con:
+        browser_id = store.find_browser(con, site["id"], cookie_id)
+        latest = store.visits(con, site["id"], browser_id, limit=1) if browser_id else []
+        if place and latest:
+            store.add_location(con, latest[0], place, office)
+    return done()
+
+
 @pages.post("/t/company")
 def company():
     """The website's own form got a work email. The script cuts it down to the domain before sending."""

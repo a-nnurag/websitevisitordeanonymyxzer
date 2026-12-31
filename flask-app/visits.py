@@ -12,8 +12,9 @@ import math
 import socket
 import time
 import urllib.request
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 from concurrent.futures import TimeoutError as LookupTimeout
+from datetime import datetime
 from pathlib import Path
 
 import companies
@@ -156,6 +157,30 @@ def look_up(ip, location=None, zone=None):
     return public_ip, found
 
 
+def look_up_place(location, zone):
+    """Street address and office for a location shared after the visit was saved. -> (location, office)"""
+    address = POOL.submit(device_location, location)
+    at_office = POOL.submit(office.lookup, location, zone, nearby_office, companies_near)
+    wait([address, at_office], timeout=WAIT)
+    return tuple(job.result() if job.done() else None for job in (address, at_office))
+
+
+def places(rows):
+    """Set v["place"]: the location shared on this visit, or by the same browser within an hour of it. None if there is none.
+    v["place_minutes"] says how far apart the two are."""
+    shared = {}
+    for v in rows:
+        if v["location"]:
+            shared.setdefault(v["browser_id"], []).append((datetime.fromisoformat(v["time"]), v["location"]))
+    for v in rows:
+        then = datetime.fromisoformat(v["time"])
+        near = [(abs((then - when).total_seconds()) / 60, place) for when, place in shared.get(v["browser_id"], [])]
+        minutes, place = min(near, key=lambda n: n[0], default=(None, None))
+        if v["location"]:
+            minutes, place = 0, v["location"]
+        v["place"], v["place_minutes"] = (place, round(minutes)) if place and minutes <= 60 else (None, None)
+
+
 def earlier_browser(con, site_id, attrs):
     """No cookie: does this fingerprint fit exactly one earlier browser? -> (browser id, number of changes) or None.
     Compares each browser's last two visits, as FP-STALKER does."""
@@ -175,6 +200,7 @@ def load(con, site_id, browser_id=None, use_learned=True):
     """
     rows = store.visits(con, site_id, browser_id)
     claims = store.claims_of_site(con, site_id, browser_id)
+    places(rows)
     by_visit, by_browser, links, office_days = {}, {}, {}, {}
     for c in claims:
         by_visit.setdefault(c["visit_id"], []).append(c)

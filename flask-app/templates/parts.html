@@ -12,7 +12,11 @@
 {% macro time(utc) %}<time datetime="{{ utc }}Z">{{ utc[:16]|replace("T", " ") }} UTC</time>{% endmacro %}
 
 {# As exact as an IP address allows. It is the provider's area, so it never claims a street. #}
-{% macro ip_place(i) %}{{ [i.district, (i.city or "") ~ (" " ~ i.zip if i.zip else ""), i.regionName, i.country]|map("trim")|select|join(", ") or "Unknown" }}{% if i.lat is defined and i.lat is not none %}<br><small>Around <a href="https://www.openstreetmap.org/?mlat={{ i.lat }}&mlon={{ i.lon }}#map=12/{{ i.lat }}/{{ i.lon }}">{{ "%.3f, %.3f"|format(i.lat, i.lon) }}</a>, {% if i.mobile %}where the mobile provider's network connects. The visitor can be in another city.{% else %}from the IP address. It can be many kilometres off.{% endif %}</small>{% endif %}{% endmacro %}
+{% macro ip_place(i) %}{{ [i.district, (i.city or "") ~ (" " ~ i.zip if i.zip else ""), i.regionName, i.country]|map("trim")|select|join(", ") or "Unknown" }}{% if i.lat is defined and i.lat is not none %}<br><small>Around <a href="https://www.openstreetmap.org/?mlat={{ i.lat }}&mlon={{ i.lon }}#map=12/{{ i.lat }}/{{ i.lon }}">{{ "%.3f, %.3f"|format(i.lat, i.lon) }}</a>, {% if i.proxy or i.hosting %}where the VPN or datacentre is, not the visitor.{% elif i.mobile %}where the mobile provider's network connects. The visitor can be in another city.{% else %}from the IP address. It can be many kilometres off.{% endif %}</small>{% endif %}{% endmacro %}
+
+{# A location the visitor chose to share. #}
+{% macro short_place(p) %}{{ (p.address or "").split(", ")[:4]|join(", ") or "%.4f, %.4f"|format(p.lat, p.lon) }}{% endmacro %}
+{% macro shared_place(p, minutes) %}{{ p.address or "No address found" }}<br><small><a href="https://www.openstreetmap.org/?mlat={{ p.lat }}&mlon={{ p.lon }}#map=17/{{ p.lat }}/{{ p.lon }}">{{ "%.5f, %.5f"|format(p.lat, p.lon) }}</a>, within {{ p.accuracy }} m, {{ p.source }}.{% if minutes %} Shared {{ minutes }} min before or after this page.{% endif %}</small>{% endmacro %}
 
 {% macro fact(name) %}<div><dt>{{ name }}</dt><dd>{{ caller() }}</dd></div>{% endmacro %}
 
@@ -20,4 +24,4 @@
 {% macro visit_start(v) %}
 <span>{{ time(v.time) }}</span>
 <span>{% for c in v.evidence.ranking %}<span class="guess"><b>{{ c.rank }}. {{ c.company }}</b>{{ level(c.level, c.label) }}</span>{% else %}<span class="muted">No clue yet</span><small>{% if v.ipinfo.mobile %}Mobile internet is shared by thousands of people{% elif v.ipinfo.proxy or v.ipinfo.hosting %}VPN or datacentre address{% else %}Nobody on this address has named a company{% endif %}</small>{% endfor %}</span>
-<span>{% if v.ipinfo.error %}<span class="muted">Lookup failed</span>{% else %}{% if v.ipinfo.mobile %}<span class="muted">City unsure</span><small>{{ v.ipinfo.isp or "" }}, mobile, via {{ v.ipinfo.city or "unknown" }}</small>{% else %}{{ v.ipinfo.city or "Unknown place" }}<small>{{ v.ipinfo.isp or "" }}</small>{% endif %}{% endif %}</span>{% endmacro %}
+<span>{% if v.place %}{{ short_place(v.place) }}<small>shared by the visitor, within {{ v.place.accuracy }} m</small>{% elif v.ipinfo.error %}<span class="muted">Lookup failed</span>{% elif v.ipinfo.proxy or v.ipinfo.hosting %}<span class="muted">Unknown</span><small>VPN or datacentre: {{ v.ipinfo.isp or "" }}</small>{% elif v.ipinfo.mobile %}<span class="muted">City unsure</span><small>{{ v.ipinfo.isp or "" }}, mobile, via {{ v.ipinfo.city or "unknown" }}</small>{% else %}Near {{ v.ipinfo.city or "an unknown place" }}?<small>{{ v.ipinfo.isp or "" }}, guessed from the IP address</small>{% endif %}</span>{% endmacro %}
