@@ -18,10 +18,13 @@
 {% macro short_place(p) %}{{ (p.address or "").split(", ")[:4]|join(", ") or "%.4f, %.4f"|format(p.lat, p.lon) }}{% endmacro %}
 {% macro shared_place(p, minutes) %}{{ p.address or "No address found" }}<br><small><a href="https://www.openstreetmap.org/?mlat={{ p.lat }}&mlon={{ p.lon }}#map=17/{{ p.lat }}/{{ p.lon }}">{{ "%.5f, %.5f"|format(p.lat, p.lon) }}</a>, within {{ p.accuracy }} m, {{ p.source }}.{% if minutes %} Shared {{ minutes }} min before or after this page.{% endif %}</small>{% endmacro %}
 
+{# A friendly name for the kind of tunnel an address comes through. #}
+{% macro tunnel_label(i) %}{% if i.tunnel == "tor" %}Tor exit node{% elif i.tunnel == "private_relay" %}iCloud Private Relay{% elif i.tunnel == "vpn" or i.proxy %}VPN{% else %}Datacentre or cloud{% endif %}{% endmacro %}
+
 {% macro fact(name) %}<div><dt>{{ name }}</dt><dd>{{ caller() }}</dd></div>{% endmacro %}
 
 {# The three columns every visit starts with. #}
 {% macro visit_start(v) %}
 <span>{{ time(v.time) }}</span>
-<span>{% for c in v.evidence.ranking %}<span class="guess"><b>{{ c.rank }}. {{ c.company }}</b>{{ level(c.level, c.label) }}</span>{% else %}<span class="muted">No clue yet</span><small>{% if v.ipinfo.mobile %}Mobile internet is shared by thousands of people{% elif v.ipinfo.proxy or v.ipinfo.hosting %}VPN or datacentre address{% else %}Nobody on this address has named a company{% endif %}</small>{% endfor %}</span>
-<span>{% if v.place %}{{ short_place(v.place) }}<small>shared by the visitor, within {{ v.place.accuracy }} m</small>{% elif v.ipinfo.error %}<span class="muted">Lookup failed</span>{% elif v.ipinfo.proxy or v.ipinfo.hosting %}<span class="muted">Unknown</span><small>VPN or datacentre: {{ v.ipinfo.isp or "" }}</small>{% elif v.ipinfo.mobile %}<span class="muted">City unsure</span><small>{{ v.ipinfo.isp or "" }}, mobile, via {{ v.ipinfo.city or "unknown" }}</small>{% else %}Near {{ v.ipinfo.city or "an unknown place" }}?<small>{{ v.ipinfo.isp or "" }}, guessed from the IP address</small>{% endif %}</span>{% endmacro %}
+<span>{% for c in v.evidence.ranking %}<span class="guess"><b>{{ c.rank }}. {{ c.company }}</b>{{ level(c.level, c.label) }}</span>{% else %}<span class="muted">No clue yet</span><small>{% if v.ipinfo.mobile %}Mobile internet is shared by thousands of people{% elif v.ipinfo.tunnel or v.ipinfo.proxy or v.ipinfo.hosting %}{{ tunnel_label(v.ipinfo) }} hides the real address{% else %}Nobody on this address has named a company{% endif %}</small>{% endfor %}</span>
+<span>{% if v.place %}{{ short_place(v.place) }}<small>shared by the visitor, within {{ v.place.accuracy }} m</small>{% elif v.ipinfo.error %}<span class="muted">Lookup failed</span>{% elif v.ipinfo.tunnel or v.ipinfo.proxy or v.ipinfo.hosting %}<span class="muted">Unknown</span><small>{{ tunnel_label(v.ipinfo) }}: {{ v.ipinfo.isp or "" }}</small>{% elif v.ipinfo.mobile %}<span class="muted">City unsure</span><small>{{ v.ipinfo.isp or "" }}, mobile, via {{ v.ipinfo.city or "unknown" }}</small>{% else %}Near {{ v.ipinfo.city or "an unknown place" }}?<small>{{ v.ipinfo.isp or "" }}, guessed from the IP address</small>{% endif %}</span>{% endmacro %}

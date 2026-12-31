@@ -21,6 +21,7 @@ from pathlib import Path
 import companies
 import evidence
 import fingerprint
+import netlists
 import networks
 import office
 import prefix2org
@@ -131,8 +132,8 @@ def is_public(ip):
 
 
 def shared_network(info):
-    """Datacentre, VPN and mobile addresses say nothing about an employer. When the lookup failed we cannot tell: see unsure()."""
-    return any(info.get(k) for k in ("hosting", "proxy", "mobile"))
+    """Datacentre, VPN, Tor, Private Relay and mobile addresses say nothing about an employer. When the lookup failed we cannot tell: see unsure()."""
+    return any(info.get(k) for k in ("hosting", "proxy", "mobile", "tunnel"))
 
 
 def unsure(info):
@@ -168,6 +169,8 @@ def look_up(ip, location=None, zone=None):
             found[name] = if_late
     found["rdns"], found["rdns_ok"] = found["rdns"]
     public_ip = found["ipinfo"].get("query") or ip
+    if is_public(public_ip) and (kind := netlists.lookup(public_ip)):  # a VPN, cloud, Tor or Private Relay address is not an office line
+        found["ipinfo"]["tunnel"] = kind
     found.update(prefix2org=None, network=None, rdap=None, hostnames=[])
     if not shared_network(found["ipinfo"]) and is_public(public_ip):
         found["hostnames"] = names_on_line(public_ip)

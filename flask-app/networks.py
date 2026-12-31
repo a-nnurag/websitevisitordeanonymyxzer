@@ -128,8 +128,9 @@ def refresh_if_old():
 
 
 def _refresh():
+    import netlists
     try:
-        for name, job in (("network list", update), ("startups", companies.add_startups), ("company DNS", companies.update_dns),
+        for name, job in (("network list", update), ("tunnel lists", netlists.update), ("startups", companies.add_startups), ("company DNS", companies.update_dns),
                           ("office lines", office_hosts.run)):
             try:
                 print(f"daily update, {name}: {job() or 'done'}", flush=True)

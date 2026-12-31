@@ -246,4 +246,23 @@ index = companies.range_index({f"c{n}.in": [f"49.{n // 256}.{n % 256}.7/32"] for
 began = time.perf_counter()
 assert all(companies.company_for("49.1.2.7", index) == "c258.in" for _ in range(500)) and time.perf_counter() - began < 1
 
+
+# ---- a VPN, Tor, cloud or Private Relay address never names an employer
+import netlists, tempfile
+from pathlib import Path as _P
+db=_P(tempfile.mkdtemp())/"net.db"
+n=netlists.build({"vpn":"49.36.5.0/24\n", "tor":"49.36.6.6\n", "datacenter":"13.0.0.0/8", "private_relay":"49.36.7.0/24,Noida,IN\n"}, db)
+assert n==4
+netlists.DB=db
+assert netlists.lookup("49.36.5.9")=="vpn" and netlists.lookup("49.36.6.6")=="tor" and netlists.lookup("13.2.3.4")=="datacenter"
+assert netlists.lookup("49.36.7.1")=="private_relay" and netlists.lookup("8.8.8.8") is None and netlists.lookup("not-an-ip") is None
+send, answer = start("tunnel", ("acme.in", None))
+network(rdns="gw.acme.in", rdap=holder("Acme Technologies Pvt Ltd"))
+netlists.lookup = lambda ip: "vpn"   # this visitor is on a VPN
+send("visit", "a")
+assert answer()["ranking"] == []     # the office clue is dropped: a VPN address is not an office line
+netlists.lookup = lambda ip: None
+send("visit", "b", "49.36.2.2")
+assert answer()["company"] == "acme.in"   # an ordinary address still works
+
 print("all gap tests passed")

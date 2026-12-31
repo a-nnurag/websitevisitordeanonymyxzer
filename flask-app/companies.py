@@ -198,7 +198,8 @@ def update_everything():
     import networks
     import office_hosts
     import prefix2org
-    jobs = [("startups", add_startups), ("network owners", networks.update)]
+    import netlists
+    jobs = [("startups", add_startups), ("network owners", networks.update), ("tunnel lists", netlists.update)]
     if os.environ.get("RENDER"):  # large downloads, so not on every run on a laptop
         jobs.append(("Prefix2Org", lambda: prefix2org.build_latest(rir="APNIC")))
         jobs.append(("Overture places", lambda: import_companies.monthly("overture")))

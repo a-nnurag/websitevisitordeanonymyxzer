@@ -11,3 +11,4 @@ prefix2org.db.tmp
 truth.csv
 __pycache__/
 .env
+netlists.db

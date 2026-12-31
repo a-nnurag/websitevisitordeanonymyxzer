@@ -120,7 +120,9 @@ When the registry or reverse DNS names the visitor's own internet provider, it i
 
 `test_gaps.py` has one test for every visitor we once missed or named wrongly, and for every way we found to break the app.
 
-VPN, cloud and mobile addresses only use the clues that do not come from the IP: link, email, same browser and location. ISP, cloud and registry names are never shown as a company (`OPERATOR_WORDS` in `evidence.py`; add any ISP it misses).
+VPN, Tor, datacentre, Private Relay and mobile addresses only use the clues that do not come from the IP: link, email, same browser and location. ISP, cloud and registry names are never shown as a company (`OPERATOR_WORDS` in `evidence.py`; add any ISP it misses).
+
+**Tunnel addresses** (`netlists.py`): public lists of VPN, datacentre, Tor and Apple Private Relay ranges ([X4BNet](https://github.com/X4BNet/lists_vpn), [Tor](https://github.com/SecOps-Institute/Tor-IP-Addresses), Apple). `python3 netlists.py` builds the list; `--ip` checks one address. When a visitor's address is one of these the IP says nothing about an employer, so no company is guessed from it — it only catches what ip-api's own flags miss. Rebuilt daily and on deploy.
 
 **RDAP** (`py rdap.py 49.36.0.1` to try one address) asks the regional registry for the smallest registered block around the IP. Answers also contain staff names, emails and phone numbers; these are never stored. A small block with no organisation word in its name may be one person's home line, so that name is dropped too. Answers are cached for 30 days. Some providers write themselves first and the customer below; that line is used only when it is surely an organisation. An ISP's answer is cached for that one IP only, because its block can contain smaller customer blocks.
 

@@ -7,6 +7,7 @@ import tempfile
 from pathlib import Path
 
 import store
+import netlists
 import visits
 
 FOLDER = Path(tempfile.mkdtemp())
