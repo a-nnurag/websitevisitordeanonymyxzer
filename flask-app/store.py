@@ -14,6 +14,8 @@ companies one row per company website, filled by import_companies.py. Companies 
 
 Times are UTC text like 2026-12-28T17:51:00, which sorts correctly in both databases.
 """
+import hashlib
+import ipaddress
 import json
 import os
 import sqlite3
@@ -60,6 +62,8 @@ CREATE INDEX IF NOT EXISTS companies_by_place ON companies (lat, lon);
 CREATE TABLE IF NOT EXISTS rdap_cache (
     first_ip {ip_key} NOT NULL, last_ip {ip_key} NOT NULL, saved TEXT NOT NULL, data TEXT NOT NULL,
     PRIMARY KEY (first_ip, last_ip));
+CREATE TABLE IF NOT EXISTS forgotten (
+    id_hash TEXT PRIMARY KEY, until TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS visits_by_site ON visits (site_id, id);
 CREATE INDEX IF NOT EXISTS visits_by_browser ON visits (browser_id);
 CREATE INDEX IF NOT EXISTS visits_by_ip ON visits (ip, id);
@@ -155,6 +159,7 @@ def clean_up():
         con.execute("DELETE FROM visits WHERE time < ?", (in_days(-KEEP_DAYS),))
         con.execute("DELETE FROM browsers WHERE last_seen < ?", (in_days(-KEEP_DAYS),))
         con.execute("DELETE FROM ip_links WHERE expires_at < ?", (now(),))
+        con.execute("DELETE FROM forgotten WHERE until < ?", (now(),))
 
 
 # ---- owners and sites
@@ -180,8 +185,22 @@ def site_by_key(con, public_key):
 
 # ---- browsers and visits
 
-def visits_today(con, site_id):
-    return con.one("SELECT COUNT(*) AS n FROM visits WHERE site_id = ? AND time > ?", (site_id, in_days(-1)))["n"]
+def visits_today(con, site_id, ip=None):
+    only, params = (" AND ip = ?", (site_id, in_days(-1), ip)) if ip else ("", (site_id, in_days(-1)))
+    return con.one(f"SELECT COUNT(*) AS n FROM visits WHERE site_id = ? AND time > ?{only}", params)["n"]
+
+
+def _hash(site_id, cookie_id):
+    return hashlib.sha256(f"{site_id}:{cookie_id}".encode()).hexdigest()
+
+
+def remember_forgotten(con, site_id, cookie_id):
+    """"Forget me" may arrive while a visit is still being looked up. For a day we keep a hash of the random ID, so that visit is not saved."""
+    con.execute("INSERT INTO forgotten VALUES (?, ?) ON CONFLICT (id_hash) DO NOTHING", (_hash(site_id, cookie_id), in_days(1)))
+
+
+def was_forgotten(con, site_id, cookie_id):
+    return bool(con.one("SELECT 1 AS yes FROM forgotten WHERE id_hash = ?", (_hash(site_id, cookie_id),)))
 
 
 def find_browser(con, site_id, cookie_id):
@@ -222,7 +241,7 @@ def visits(con, site_id, browser_id=None, limit=500):
     return [{**r, **json.loads(r["details"])} for r in rows]
 
 
-NETWORK_FACTS = ("rdns", "rdns_ok", "ipinfo", "rdap", "prefix2org", "network")
+NETWORK_FACTS = ("rdns", "rdns_ok", "ipinfo", "rdap", "prefix2org", "network", "hostnames", "looked_up_at")
 
 
 def recent_lookup(con, ip, hours=24):
@@ -230,9 +249,9 @@ def recent_lookup(con, ip, hours=24):
     Only facts about the address: the rest of that visit belongs to whoever made it."""
     row = con.one("SELECT public_ip, details FROM visits WHERE ip = ? AND time > ? ORDER BY id DESC LIMIT 1", (ip, in_days(-hours / 24)))
     details = json.loads(row["details"]) if row else {}
-    if not details or details["ipinfo"].get("error"):
+    if not details or details["ipinfo"].get("error") or details.get("looked_up_at", "") < in_days(-hours / 24):
         return None
-    return row["public_ip"], {k: details[k] for k in NETWORK_FACTS}
+    return row["public_ip"], {k: details.get(k) for k in NETWORK_FACTS}
 
 
 # ---- what we know about companies
@@ -247,16 +266,32 @@ def claims_of_site(con, site_id, browser_id=None):
     return con.all(f"SELECT c.* FROM claims c JOIN browsers b ON b.id = c.browser_id WHERE b.site_id = ?{only} ORDER BY c.id", params)
 
 
+def line_of(ip):
+    """What one internet line has in common: the IPv4 address, or the first half of an IPv6 address (the rest changes daily per device)."""
+    try:
+        address = ipaddress.ip_address(ip)
+    except ValueError:
+        return ip
+    return str(ipaddress.ip_network((address, 64), strict=False)) if address.version == 6 else ip
+
+
 def learn_ip(con, ip, company, source, browser_id):
     """Someone at this address named their company. A repeat only moves the end date."""
+    ip = line_of(ip)
     con.execute("DELETE FROM ip_links WHERE ip = ? AND company = ? AND browser_id = ?", (ip, company, browser_id))
     con.execute("INSERT INTO ip_links (ip, company, source, browser_id, seen_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)",
                 (ip, company, source, browser_id, now(), in_days(LEARN_DAYS)))
 
 
 def links_for(con, site_id):
-    """Every live ip_link for the addresses seen on one site."""
-    return con.all("SELECT * FROM ip_links WHERE expires_at > ? AND ip IN (SELECT public_ip FROM visits WHERE site_id = ?)", (now(), site_id))
+    """Every live ip_link for the lines seen on one site. Typed emails count only on the website that collected them, because a
+    hostile website could send invented ones. What Google confirmed and what public DNS says count everywhere."""
+    lines, found = {line_of(r["public_ip"]) for r in con.all("SELECT DISTINCT public_ip FROM visits WHERE site_id = ?", (site_id,))}, []
+    for batch in _in_batches(lines):
+        found += con.all("SELECT l.* FROM ip_links l LEFT JOIN browsers b ON b.id = l.browser_id WHERE l.expires_at > ?"
+                         f" AND (l.source IN ('hostname', 'google', 'google_email') OR b.site_id = ?) AND l.ip IN ({_marks(len(batch))}) ORDER BY l.id",
+                         (now(), site_id, *batch))
+    return found
 
 
 def add_office_lines(con, domain, office_ips, days):
@@ -282,6 +317,7 @@ def office_checks(con):
 # ---- companies
 
 COMPANY = ("domain", "name", "name_from", "city", "lat", "lon", "size", "industry", "email", "sources", "updated_at")
+MAIL_RULES_CHANGED = "2026-12-31T10:00:00"
 NAME_FROM = ("guess", "source", "official")  # how much a name is worth, best last
 BATCH = 400  # rows per statement
 
@@ -348,14 +384,16 @@ def save_dns(con, domain, dns, mail, ranges):
 
 
 def due_for_dns(con, limit, days=90):
-    return [r["domain"] for r in con.all("SELECT domain FROM companies WHERE dns_checked_at IS NULL OR dns_checked_at < ?"
-                                         " ORDER BY COALESCE(dns_checked_at, ''), domain LIMIT ?", (in_days(-days), limit))]
+    return [r["domain"] for r in con.all("SELECT domain FROM companies WHERE sources <> 'visitor' AND (dns_checked_at IS NULL OR dns_checked_at < ?"
+                                         " OR (mail = 'own server' AND dns_checked_at < ?))"  # checked before we also looked up mail servers
+                                         " ORDER BY CASE WHEN mail = 'own server' THEN 0 WHEN domain LIKE '%%.in' THEN 1 ELSE 2 END,"
+                                         " COALESCE(dns_checked_at, ''), domain LIMIT ?", (in_days(-days), MAIL_RULES_CHANGED, limit))]
 
 
 def due_for_office(con, days):
     """Never checked first. Among those, companies with their own mail server: they do run machines of their own."""
     return [r["domain"] for r in con.all(
-        "SELECT c.domain FROM companies c LEFT JOIN office_checks o ON o.domain = c.domain WHERE o.checked_at IS NULL OR o.checked_at < ?"
+        "SELECT c.domain FROM companies c LEFT JOIN office_checks o ON o.domain = c.domain WHERE c.sources <> 'visitor' AND (o.checked_at IS NULL OR o.checked_at < ?)"
         " ORDER BY COALESCE(o.checked_at, ''), CASE WHEN c.mail = 'own server' THEN 0 ELSE 1 END, c.domain", (in_days(-days),))]
 
 

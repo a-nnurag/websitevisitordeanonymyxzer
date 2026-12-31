@@ -1,10 +1,13 @@
 """Small helpers about the current request, shared by app.py and sites.py."""
 import ipaddress
+import json
 import os
 import re
 import time
 
 from flask import request
+
+import store
 
 RATE_LIMIT = 30     # posts per minute per IP
 SCRIPT_LIMIT = 300  # the same for t.js, where a whole office may be reading a website from one IP
@@ -37,17 +40,30 @@ def client_ip():
     return ip
 
 
-hits = {}  # ip -> posts in the current minute
+hits = {}  # internet line -> posts in the current minute
 
 
-def rate_limited(ip, limit=RATE_LIMIT):
+def rate_limited(ip, limit=RATE_LIMIT, what=""):
+    """what: count this kind of request apart from the others."""
     # shortcut: per-process fixed window, fine for one gunicorn worker; use a shared store to scale out
     minute = int(time.monotonic() // 60)
     if hits.get("minute") != minute:
         hits.clear()
         hits["minute"] = minute
-    hits[ip] = hits.get(ip, 0) + 1
-    return hits[ip] > limit
+    key = what + store.line_of(ip)  # one IPv6 visitor has billions of addresses
+    hits[key] = hits.get(key, 0) + 1
+    return hits[key] > limit
+
+
+def read_json(text):
+    """The object a browser sent, or None. Characters a database cannot store are taken out."""
+    try:
+        data = json.loads(text)
+        data = json.loads(json.dumps(data).replace("\\u0000", ""))
+        json.dumps(data, ensure_ascii=False).encode()  # fails on half an emoji
+    except (ValueError, RecursionError):
+        return None
+    return data if isinstance(data, dict) else None
 
 
 def is_https():

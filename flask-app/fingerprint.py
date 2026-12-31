@@ -10,8 +10,8 @@ from difflib import SequenceMatcher
 FIXED = ("platform", "cookies", "doNotTrack", "canvas", "cpuCores", "memoryGB", "touchPoints")  # rules 1 and 3
 SIMILAR = ("userAgent", "webgl", "languages")                                                   # rule 5
 FREE = ("screen", "timezone")                                                                   # rule 6
-BROWSERS = (("Edge", r"Edg(?:e|A|iOS)?/([\d.]+)"), ("Opera", r"OPR/([\d.]+)"), ("Samsung", r"SamsungBrowser/([\d.]+)"),
-            ("Firefox", r"(?:Firefox|FxiOS)/([\d.]+)"), ("Chrome", r"(?:Chrome|CriOS)/([\d.]+)"), ("Safari", r"Version/([\d.]+)"))
+BROWSERS = (("Edge", r"Edg(?:e|A|iOS)?/([\d.]{1,40})"), ("Opera", r"OPR/([\d.]{1,40})"), ("Samsung", r"SamsungBrowser/([\d.]{1,40})"),
+            ("Firefox", r"(?:Firefox|FxiOS)/([\d.]{1,40})"), ("Chrome", r"(?:Chrome|CriOS)/([\d.]{1,40})"), ("Safari", r"Version/([\d.]{1,40})"))
 SYSTEMS = ("Windows", "Android", "iPhone", "iPad", "Mac OS X", "CrOS", "Linux")
 
 

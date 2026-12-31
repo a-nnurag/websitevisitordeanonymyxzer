@@ -17,9 +17,15 @@ import evidence
 import store
 
 YC_URL = "https://yc-oss.github.io/api/companies/all.json"
+MAX_ADDRESSES = 65536  # the most IPv4 addresses we believe a company publishes for itself
 DNS_URL = "https://dns.google/resolve?name={}&type={}"
 FREE_MAIL = {"gmail.com", "yahoo.com", "yahoo.co.in", "yahoo.in", "outlook.com", "hotmail.com", "live.com",
-             "rediffmail.com", "icloud.com", "protonmail.com", "proton.me", "aol.com", "zoho.com"}
+             "rediffmail.com", "icloud.com", "protonmail.com", "proton.me", "aol.com", "zoho.com",
+             "googlemail.com", "outlook.in", "hotmail.co.uk", "hotmail.fr", "hotmail.in", "live.in", "live.co.uk", "msn.com", "ymail.com",
+             "rocketmail.com", "yahoo.co.uk", "yahoo.fr", "yahoo.ca", "yahoo.de", "me.com", "mac.com", "pm.me", "zohomail.in", "zohomail.com",
+             "gmx.com", "gmx.net", "gmx.de", "web.de", "mail.com", "mail.ru", "yandex.com", "yandex.ru", "qq.com", "163.com", "126.com",
+             "fastmail.com", "tutanota.com", "tuta.io", "duck.com", "hey.com", "rediff.com", "indiatimes.com", "sify.com", "in.com",
+             "privaterelay.appleid.com", "mailinator.com", "yopmail.com", "guerrillamail.com", "10minutemail.com", "temp-mail.org"}
 # acme.co.in is a company; co.in is not.
 SECOND_LEVEL = {"co", "com", "net", "org", "gen", "firm", "ind", "ac", "edu", "res", "gov", "nic", "mil"}
 # Pages on these belong to a company, but the domain does not.
@@ -27,7 +33,8 @@ SHARED_SITES = {"facebook.com", "instagram.com", "linkedin.com", "twitter.com", 
                 "business.site", "wa.me", "whatsapp.com", "linktr.ee", "bit.ly", "justdial.com", "indiamart.com", "tradeindia.com",
                 "sulekha.com", "practo.com", "zomato.com", "swiggy.com", "magicbricks.com", "99acres.com", "blogspot.com", "blogspot.in",
                 "wordpress.com", "wixsite.com", "weebly.com", "webs.com", "godaddysites.com", "negocio.site", "ueniweb.com", "netlify.app",
-                "vercel.app", "github.io", "myshopify.com", "amazon.in", "flipkart.com", "t.me", "telegram.me", "pinterest.com"}
+                "vercel.app", "github.io", "ddns.net", "no-ip.org", "no-ip.biz", "hopto.org", "zapto.org", "sytes.net", "dyndns.org", "duckdns.org",
+                "synology.me", "myqnapcloud.com", "hik-connect.com", "myshopify.com", "amazon.in", "flipkart.com", "t.me", "telegram.me", "pinterest.com"}
 # The end of a DNS or mail server's name -> who runs it.
 PROVIDERS = {"domaincontrol.com": "GoDaddy", "secureserver.net": "GoDaddy", "hostinger.com": "Hostinger", "hostinger.in": "Hostinger", "dns-parking.com": "Hostinger",
              "google.com": "Google", "googlemail.com": "Google", "googledomains.com": "Google", "outlook.com": "Microsoft",
@@ -117,15 +124,22 @@ def provider(server, domain):
 
 
 def dns_details(domain):
-    """-> (who runs its DNS, who runs its mail, IP ranges it publishes for sending mail). Raises OSError when DNS is unavailable."""
+    """-> (who runs its DNS, who runs its mail, the addresses it mails from). Raises OSError when DNS is unavailable.
+    A small office often runs its own mail server, so that address can be the office's internet line."""
     servers, mail = dns_answers(domain, "NS"), dns_answers(domain, "MX")
     texts = " ".join(t.replace('" "', "") for t in dns_answers(domain, "TXT") if "v=spf1" in t)
-    ranges = {parse_range(x) for x in re.findall(r"ip[46]:([0-9a-fA-F.:/]+)", texts)} - {None}
+    ranges = {parse_range(x) for x in re.findall(r"ip[46]:([0-9a-fA-F.:/]+)", texts)}
+    hosts = {m.split()[-1].lower().rstrip(".") for m in mail} | {h.lower() for h in re.findall(r"\ba:([\w.-]+)", texts)}
+    for host in [h for h in sorted(hosts) if h == domain or h.endswith("." + domain)][:4]:  # a provider's servers say nothing about this company
+        ranges |= {parse_range(x) for x in dns_answers(host, "A")}
+    ranges -= {None}
+    if sum(ipaddress.ip_network(x).num_addresses for x in ranges if ":" not in x) > MAX_ADDRESSES:
+        ranges = set()  # nobody small has that many: a provider, or someone claiming other people's addresses
     return (provider(min(servers), domain) if servers else None,
             provider(min(mail, key=lambda m: int(m.split()[0]) if m.split()[0].isdigit() else 99), domain) if mail else None, sorted(ranges))
 
 
-def update_dns(limit=3000):  # about two minutes
+def update_dns(limit=9000):  # about three minutes
     """DNS details for the companies that have none yet, or old ones."""
     with store.connect() as con:
         waiting = store.due_for_dns(con, limit)
@@ -136,7 +150,7 @@ def update_dns(limit=3000):  # about two minutes
         except (OSError, ValueError, KeyError, IndexError):
             return domain, None  # not saved, so it is tried again next time
     done = 0
-    with ThreadPoolExecutor(16) as pool:
+    with ThreadPoolExecutor(32) as pool:
         for i in range(0, len(waiting), 200):
             found = list(pool.map(look, waiting[i:i + 200]))
             with store.connect() as con:  # saved in steps, so stopping a long run loses little
@@ -147,11 +161,22 @@ def update_dns(limit=3000):  # about two minutes
     return f"{done} of {len(waiting)} looked up"
 
 
-def company_for(ip, table):
-    """Domains whose published ranges contain ip (several means a shared provider, so no answer)."""
+def range_index(table):
+    """{domain: [network, ...]} -> {(ip version, prefix length): {network number: {domains}}}, so a lookup does not read every company."""
+    index = {}
+    for domain, networks in table.items():
+        for text in networks:
+            net = ipaddress.ip_network(text)
+            shift = net.max_prefixlen - net.prefixlen
+            index.setdefault((net.version, shift), {}).setdefault(int(net.network_address) >> shift, set()).add(domain)
+    return index
+
+
+def company_for(ip, index):
+    """The company whose published ranges contain ip. Several different ones mean a shared provider, so no answer."""
     addr = ipaddress.ip_address(ip)
-    hits = [d for d, nets in table.items() if any(addr in ipaddress.ip_network(n) for n in nets)]
-    return hits[0] if len(hits) == 1 else None
+    hits = set().union(*(nets.get(int(addr) >> shift, ()) for (version, shift), nets in index.items() if version == addr.version))
+    return evidence.one_company(hits)
 
 
 # ---- updates
@@ -179,6 +204,7 @@ def update_everything():
         jobs.append(("Overture places", lambda: import_companies.monthly("overture")))
         jobs.append(("Foursquare places", lambda: import_companies.monthly("foursquare")))
         jobs.append(("Indian colleges", lambda: import_companies.monthly("colleges")))
+        jobs.append(("Research organisations", lambda: import_companies.monthly("ror")))
         jobs.append(("Common Crawl office names", lambda: import_companies.monthly("commoncrawl")))
     jobs += [("company DNS", update_dns), ("office lines", lambda: office_hosts.run(limit=20, seconds=90))]  # the rest: daily update
     for name, job in jobs:

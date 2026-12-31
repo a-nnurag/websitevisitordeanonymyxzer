@@ -7,6 +7,7 @@ import tempfile
 from pathlib import Path
 
 import store
+import visits
 
 FOLDER = Path(tempfile.mkdtemp())
 URL = os.environ.get("TEST_DATABASE_URL")
@@ -30,3 +31,6 @@ def everything_stored():
     """All rows as text, to check that something was never saved."""
     with store.connect() as con:
         return str([con.all(f"SELECT * FROM {t}") for t in ("owners", "sites", "browsers", "visits", "claims", "ip_links", "rdap_cache")])
+
+
+visits.names_on_line = lambda ip: []  # tests never use the network

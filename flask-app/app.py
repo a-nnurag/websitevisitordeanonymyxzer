@@ -27,9 +27,10 @@ import rdap
 import sites
 import store
 import visits
-from web import base_url, client_ip, is_https, rate_limited, valid_cookie_id
+from web import base_url, client_ip, is_https, rate_limited, read_json, valid_cookie_id
 
 COOKIE, COOKIE_AGE = "vid", store.KEEP_DAYS * 24 * 3600  # first-party visitor ID, set only after consent
+MAX_VISITS_A_DAY = 3000  # on our own page, so that nobody can fill the free database
 
 
 def session_key():
@@ -82,8 +83,8 @@ def collect():
     ip = client_ip()
     if rate_limited(ip):  # before the lookups, which are slow and use other people's free services
         abort(429)
-    data = request.get_json(silent=True)
-    if not isinstance(data, dict):
+    data = read_json(request.get_data(as_text=True))
+    if not data:
         abort(400)
     attrs = data.get("attrs") if isinstance(data.get("attrs"), dict) else {}
     if len(json.dumps(attrs)) > 5000:
@@ -101,7 +102,12 @@ def collect():
     store.clean_up()
     with store.connect() as con:
         site_id = demo_site(con)
-        cookie_id = valid_cookie_id(request.cookies.get(COOKIE)) or secrets.token_urlsafe(16)
+        cookie_id = valid_cookie_id(request.cookies.get(COOKIE))
+        if cookie_id and store.was_forgotten(con, site_id, cookie_id):  # "Forget me" was clicked while we were looking things up
+            abort(409)
+        if store.visits_today(con, site_id) >= MAX_VISITS_A_DAY:
+            abort(429)
+        cookie_id = cookie_id or secrets.token_urlsafe(16)
         match = None if this_browser(con, site_id) else visits.earlier_browser(con, site_id, attrs)
         browser_id = store.save_browser(con, site_id, cookie_id)
         visit_id = store.save_visit(con, site_id, browser_id, ip, public_ip, details, fingerprint=device, match=match)
@@ -121,7 +127,11 @@ def collect():
 @app.post("/forget")
 def forget():
     with store.connect() as con:
-        browser_id = this_browser(con, demo_site(con))
+        site_id = demo_site(con)
+        cookie_id = valid_cookie_id(request.cookies.get(COOKIE))
+        if cookie_id:
+            store.remember_forgotten(con, site_id, cookie_id)
+        browser_id = this_browser(con, site_id)
         if browser_id:
             ips = store.forget_browser(con, browser_id)
             rdap.forget(con, {ip for ip in ips if visits.is_public(ip)})  # cached answers are filed by IP
@@ -193,7 +203,7 @@ def confirm_company(account):
             session["problem"] = "That is a personal account, so it does not show a company. You can type the name below."
             return
         visit, ip = latest[0], client_ip()
-        same_line = ip == visit["ip"]  # signed in from another network: that says nothing about the first address
+        same_line = store.line_of(ip) == store.line_of(visit["ip"])  # signed in from another network: that says nothing about the first address
         visits.learn(con, visit["id"], browser_id, account["company"], account["source"], visit["public_ip"] if same_line else "", visit["ipinfo"])
 
 
@@ -208,6 +218,8 @@ def dashboard():
     if password:
         given = (request.authorization.password or "") if request.authorization else ""
         if not hmac.compare_digest(given.encode(), password.encode()):
+            if given and rate_limited(client_ip(), 10, "password "):
+                abort(429)
             return Response("Password required", 401, {"WWW-Authenticate": 'Basic realm="dashboard"'})
     elif "X-Forwarded-For" in request.headers or not ipaddress.ip_address(request.remote_addr).is_loopback:
         abort(403)

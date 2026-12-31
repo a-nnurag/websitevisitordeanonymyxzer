@@ -3,6 +3,7 @@
 python3 import_companies.py overture                 Overture Maps: name, website, city, map point, general email
 python3 import_companies.py foursquare               Foursquare OS Places: the same, needs a free token in FOURSQUARE_TOKEN
 python3 import_companies.py colleges                 colleges and universities all over India, from an open list and Overture
+python3 import_companies.py ror                      official names of Indian universities, colleges, laboratories and hospitals
 python3 import_companies.py pdl companies.csv.zip    People Data Labs' free company file: name, website, size, industry, city
 python3 import_companies.py commoncrawl              names like erp.acme.in that sit on an ordinary internet line (the office trick, backwards)
 python3 import_companies.py file my_list.csv         your own list: a .txt with one website per line, or a .csv with a website column
@@ -13,7 +14,7 @@ They write to the database that the app uses: Neon when DATABASE_URL is set, oth
 Running one again adds what is new. Companies only: emails that look like a person's are skipped.
 
 Credits: Overture Maps Foundation (CDLA Permissive 2.0 and Apache 2.0), Foursquare OS Places (Apache 2.0),
-People Data Labs (CC BY 4.0), Common Crawl, university-domains-list by Hipo (MIT).
+People Data Labs (CC BY 4.0), Common Crawl, university-domains-list by Hipo (MIT), Research Organization Registry (CC0).
 """
 import argparse
 import csv
@@ -22,7 +23,9 @@ import io
 import os
 import random
 import re
+import shutil
 import sys
+import tempfile
 import time
 import urllib.request
 import zipfile
@@ -39,7 +42,8 @@ CITIES = {"delhi", "new delhi", "noida", "greater noida", "ghaziabad", "gurgaon"
 GENERAL_EMAIL = re.compile(r"(info|contact|contactus|sales|hello|office|admin|support|help|care|enquiry|enquiries|inquiry|query|mail|hr|careers"
                            r"|accounts|marketing|business|service|customercare|reception|exports?|purchase)\d*", re.I)
 MONTHLY_DAYS = 30
-RULES_CHANGED = "2026-12-30T15:00:00"  # raise this when the rules below change, so that every source is read once more
+# Raise a date when the rules of that source change, so that it is read once more.
+RULES_CHANGED = {"commoncrawl": "2026-12-31T10:00:00"}
 
 
 def save(source, rows):
@@ -60,7 +64,7 @@ def monthly(source):
     """For the build on Render: large sources change once a month at most."""
     with store.connect() as con:
         last = store.imports(con).get(source)
-    if last and last["finished_at"] > max(RULES_CHANGED, store.in_days(-MONTHLY_DAYS)):
+    if last and last["finished_at"] > max(RULES_CHANGED.get(source, "2026-12-30T15:00:00"), store.in_days(-MONTHLY_DAYS)):
         return f"still fresh, {last['companies']} companies"
     return SOURCES[source]()  # it notes the date itself, once it has really finished
 
@@ -143,6 +147,39 @@ def colleges(files=None):
     return f"{count} from Overture, {save('universities', official)} with an official name"
 
 
+# ---- ROR: the open registry of research organisations (CC0). 41 MB zipped, so read line by line.
+
+ROR_LIST = "https://api.github.com/repos/ror-community/ror-data/contents"
+ROR_FILE = "https://raw.githubusercontent.com/ror-community/ror-data/main/{}"
+ROR_KNOWN = "v2.17-2026-12-14-ror-data.zip"  # when the list cannot be read
+
+
+def ror(path=None):
+    """Official names of Indian universities, colleges, laboratories and hospitals."""
+    if path:
+        with open_text(path) as f:
+            return save("ror", map(ror_organisation, csv.DictReader(f)))
+    try:
+        files = [f["name"] for f in office_hosts.get_json(ROR_LIST) if re.fullmatch(r"v2\.\d+-.*-ror-data\.zip", f["name"])]
+        name = max(files, key=lambda n: int(n.split(".")[1].split("-")[0]))
+    except (OSError, ValueError, TypeError, KeyError):
+        name = ROR_KNOWN
+    with tempfile.NamedTemporaryFile(suffix=".zip") as copy:
+        with urllib.request.urlopen(ROR_FILE.format(name), timeout=120) as r:
+            shutil.copyfileobj(r, copy)
+        copy.flush()
+        return ror(copy.name)
+
+
+def ror_organisation(r):
+    if r["locations.geonames_details.country_code"] != "IN" or r["status"] != "active":
+        return None
+    # Its map point is the middle of the city, not the campus, so only the city is kept.
+    kind = r["types"].split(";")[0].strip().capitalize()
+    return companies.company(r["links.type.website"], r["names.types.ror_display"], name_from="official", city=r["locations.geonames_details.name"],
+                             industry="College university" if kind == "Education" else kind or None)
+
+
 def is_college(place):
     return place.get("basic_category") == "college_university" or (companies.domain_of(place["websites"][0]) or "").endswith(ACADEMIC)
 
@@ -213,11 +250,15 @@ def open_text(path):
 
 GRAPHS = "https://index.commoncrawl.org/graphinfo.json"
 DATA = "https://data.commoncrawl.org/"
-OFFICE_NAMES = {"erp", "vpn", "sslvpn", "tally", "nas", "cctv", "dvr", "nvr", "rdp", "remote", "office", "gateway", "hrms", "biometric", "attendance"}
+# Machines that a small office or college runs itself. No "mail" or "webmail": hosting companies give those to every customer.
+OFFICE_NAMES = set("erp erp1 erp2 vpn vpn1 vpn2 sslvpn tally nas cctv dvr nvr rdp remote office gateway hrms biometric attendance ras rds citrix"
+                   " fw firewall router proxy gw owa exchange eoffice intranet hris ess payroll crm ems his hims pacs lims pos sap wms mis"
+                   " lms moodle library opac koha dspace libsys elibrary fees camera backup fileserver ftp1 server server1 srv ticket helpdesk"
+                   " tender store1 branch ho factory plant hrm timesheet pbx voip asterisk ldap wifi hotspot nagios zabbix unifi".split())
 NOT_COMPANIES = (".gov.in", ".nic.in", ".mil.in")
 
 
-def commoncrawl(limit=20_000, ending="in", seconds=1500):
+def commoncrawl(limit=20_000, ending="in", seconds=900):
     """Names like erp.acme.in -> which ones point to an ordinary line -> save the company and its line."""
     release = office_hosts.get_json(GRAPHS)[0]["id"]
     with urllib.request.urlopen(f"{DATA}projects/hyperlinkgraph/{release}/host/{release}-host-vertices.paths.gz", timeout=60) as r:
@@ -228,6 +269,7 @@ def commoncrawl(limit=20_000, ending="in", seconds=1500):
         names |= {n for n in map(office_name, lines_of(path)) if n and n.endswith("." + ending)}
     print(f"{len(names)} names like erp.*.{ending}", flush=True)
     chosen = random.sample(sorted(names), min(limit, len(names)))  # at random, so stopping early still leaves a fair sample
+    chosen.sort(key=lambda n: not n.endswith(ACADEMIC))  # colleges first: most of our visitors are students
     return save_office_names(chosen, seconds)
 
 
@@ -304,7 +346,7 @@ def report():
     return "\n".join(out)
 
 
-SOURCES = {"overture": overture, "foursquare": foursquare, "colleges": colleges, "pdl": pdl, "commoncrawl": commoncrawl, "file": from_file, "report": report, "dns": companies.update_dns}
+SOURCES = {"overture": overture, "foursquare": foursquare, "colleges": colleges, "ror": ror, "pdl": pdl, "commoncrawl": commoncrawl, "file": from_file, "report": report, "dns": companies.update_dns}
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)

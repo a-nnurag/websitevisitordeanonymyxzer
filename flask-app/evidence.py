@@ -18,19 +18,23 @@ OPERATOR_WORDS = set("telecom telecommunication telecommunications teleservices 
                      "cable cablenet cablevision wireless cellular mobile communications communication infocomm infotel "
                      "netcom datacom hosting cloud datacenter datacentre vpn vps colocation airtel bharti jio bsnl mtnl "
                      "vodafone hathway excitel tikona railtel sify gtpl netplus asianet comcast verizon amazon aws "
-                     "digitalocean cloudflare akamai linode ovh hetzner".split())
+                     "digitalocean cloudflare akamai linode ovh hetzner zscaler netskope fastly datacamp contabo ctrls".split())
 OPERATOR_PHRASES = ("bharat sanchar", "mahanagar telephone", "atria convergence", "den networks", "tata play",
                     "shyam spectra", "data center", "data centre", "private customer", "asia pacific network information",
                     "indian registry for internet", "national internet exchange", "internet assigned numbers",
-                    "early registration", "not allocated", "reserved")
+                    "early registration", "not allocated", "reserved", "software technology park", "national informatics", "google llc",
+                    "google cloud", "web werks", "static ip", "ip pool", "leased line", "customer pool", "act fibernet", "triple play")
+# These run networks for themselves, whatever else their name says (Bharti Foundation, Broadway Hospital).
+INSTITUTIONS = set("university college institute school academy hospital foundation bank ministry government hostel".split())
 # India has thousands of small ISPs called "Something Network" or "Somenet". Calling a home user their employee is worse than
 # "unknown", so these are dropped too, at the cost of a few real firms (Juniper Networks).
-ISP_NAME = re.compile(r"\b(?!(?:cabinet|planet|magnet)\b)\w*nets?\b|network|\w*link\b|connect|wi ?fi|broad|fib(?:er|re)|cable|wire|host"
-                      r"|server|telnet|telecom|comtel|info(?:com|media|way)|network information cent")
+ISP_NAME = re.compile(r"\b(?!(?:cabinet|planet|magnet)\b)\w*nets?\b|network|\w*link\b|connect|wi ?fi|broad(?!way)|fib(?:er|re)|\bcable\b|wire|\bhost(?:ing|inger)?\b|\w+host\b"
+                      r"|\bservers?\b|telnet|telecom|comtel|info(?:com|media|way)|network information cent")
 ORG_WORDS = LEGAL - {"the", "and", "of", "co", "sa", "ag"} | COMMON | set(
     "university college institute school academy hospital bank ministry government department council municipal "
     "corporation foundation trust society association labs laboratories industries motors pharma insurance consultancy "
-    "consulting studio media press hotel airport railway railways authority board office".split())
+    "consulting studio media press hotel hotels airport railway railways authority board office exports foods healthcare "
+    "textiles traders infotech polymers steels chemicals engineering builders developers".split())
 
 
 def words(name):
@@ -42,7 +46,7 @@ def base_name(name):
     if name and " " not in name.strip() and re.fullmatch(r"([a-z0-9-]+\.)+[a-z][a-z0-9-]+", name.strip().lower()):
         parts = name.strip().lower().split(".")
         # acme.co.in -> acme; shortcut: small list of second-level suffixes instead of the full public suffix list
-        if len(parts) > 2 and parts[-2] in {"co", "com", "ac", "org", "net", "gov", "edu", "nic", "res"}:
+        if len(parts) > 2 and parts[-2] in {"co", "com", "ac", "org", "net", "gov", "edu", "nic", "res", "gen", "firm", "ind", "mil"}:
             return parts[-3].replace("-", "")
         return parts[-2].replace("-", "")
     w = words(name)
@@ -82,7 +86,15 @@ def is_operator(name):
     """ISP, cloud, registry or placeholder: not an employer."""
     w = words(name)
     text = " ".join(w)
+    if INSTITUTIONS & set(w) and not any(p in text for p in OPERATOR_PHRASES):
+        return False
     return not w or bool(OPERATOR_WORDS & set(w)) or any(p in text for p in OPERATOR_PHRASES) or bool(ISP_NAME.search(text))
+
+
+def one_company(names):
+    """The first name if all of them mean one company ('acme.in', 'acme.com'), else None."""
+    names = sorted(names)
+    return names[0] if names and all(same_company(names[0], n) for n in names) else None
 
 
 def looks_like_org(name):

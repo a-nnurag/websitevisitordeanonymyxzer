@@ -38,7 +38,7 @@ assert companies.domain_of("https://www.Acme.com/x") == "acme.com" and companies
 assert companies.domain_of("a@gmail.com") is None and companies.domain_of("n/a") is None and companies.domain_of("http://[") is None
 assert companies.parse_range("8.8.8.0/24") == "8.8.8.0/24" and companies.parse_range("8.0.0.0/8") is None
 assert companies.parse_range("10.0.0.1") is None and companies.parse_range("junk") is None
-assert companies.company_for("8.8.8.8", {"a.com": ["8.8.8.0/24"], "b.com": ["8.8.8.8/32"]}) is None  # shared provider
+assert companies.company_for("8.8.8.8", companies.range_index({"a.com": ["8.8.8.0/24"], "b.com": ["8.8.8.8/32"]})) is None  # shared provider
 with store.connect() as con:
     store.save_companies(con, [companies.company("acme.test")], "test")
     store.save_dns(con, "acme.test", None, None, ["203.0.113.0/24"])
@@ -61,7 +61,7 @@ assert c.post("/collect", json=body).json["domain"] is None
 assert c.post("/collect", json={**body, "email": "a@gmail.com"}).json["domain"] is None
 assert c.post("/collect", json={**body, "email": "priya@beta.in"}).json["domain"] == "beta.in"
 page = c.get("/dashboard").get_data(as_text=True)
-assert "Gave an email at beta.in" in page and label in page and "medium confidence" in page and "priya" not in page
+assert "Gave an email at beta.in" in page and label in page and "low confidence" in page and "priya" not in page
 assert "priya" not in everything_stored()  # the address itself is never stored
 c.post("/collect", json={**body, "email": "x@other.io"})
 assert "medium confidence" not in c.get("/dashboard").get_data(as_text=True)  # two domains on one IP: no guess

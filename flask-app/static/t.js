@@ -3,6 +3,7 @@
 //   <script src="https://OUR-SERVER/t.js" data-key="pk_..." defer></script>
 //
 // Nothing is stored or sent until the visitor clicks Accept. Then: this page's path, the website they came from (name only),
+// the company a signed link was made for (?c=...), if there is one,
 // and a random ID in a cookie of this website, which cannot follow anyone to another website.
 //
 // Two optional attributes:
@@ -13,7 +14,7 @@
 // For the website's own code:
 //   visitorInsights.email("priya@acme.in")   after someone gives a work email in a form; only "acme.in" is sent
 //   visitorInsights.location()               after a click on "Share my location"; the browser asks too. -> metres of accuracy, or null
-//   visitorInsights.forget()                 delete this browser's data; put it behind a "Forget me" link
+//   visitorInsights.forget()                 delete this browser's data; put it behind a "Forget me" link. -> true when it is gone
 (() => {
   const script = document.currentScript, key = script.dataset.key, server = script.dataset.server || new URL(script.src).origin;
   const COOKIE = "visitor_insights", DAYS = 90;  // holds the random ID, or "no"
@@ -23,7 +24,8 @@
     const secure = location.protocol === "https:" ? "; Secure" : "";
     document.cookie = `${COOKIE}=${value}; Max-Age=${days * 86400}; Path=/; SameSite=Lax${secure}`;
   };
-  const agreed = () => (read() && read() !== "no" ? read() : null);
+  const agreed = () => (/^[\w-]{22}$/.test(read() || "") ? read() : null);
+  const leaving = () => (/^no\.[\w-]{22}$/.test(read() || "") ? read().slice(3) : null);  // asked to be forgotten, but our server did not answer yet
 
   function newId() {  // 16 random bytes as 22 URL-safe characters
     const bytes = crypto.getRandomValues(new Uint8Array(16));
@@ -33,7 +35,7 @@
   // One after the other, so a company never arrives before its visit. A free server may be asleep: try three times.
   let queue = Promise.resolve();
   function send(what, extra) {
-    const body = JSON.stringify({ key, id: agreed(), ...extra });
+    const body = JSON.stringify({ key, id: agreed(), page: location.pathname, ...extra });
     const post = async (tries) => {
       const answer = await fetch(`${server}/t/${what}`, { method: "POST", body, keepalive: true, credentials: "omit" }).catch(() => null);
       if (answer?.ok || tries === 1) return answer?.ok ? answer : null;
@@ -47,7 +49,8 @@
     let referrer = "";
     try { referrer = new URL(document.referrer).hostname; } catch { /* opened directly */ }
     if (referrer === location.hostname) referrer = "";
-    return send("visit", { page: location.pathname, referrer, invited: script.dataset.consent === "given" || undefined });  // no ?query: it can hold personal data
+    return send("visit", { referrer, link: new URLSearchParams(location.search).get("c") || undefined,
+      invited: script.dataset.consent === "given" || undefined });  // of the ?query only our own signed company link: the rest can hold personal data
   }
 
   // The first answer is often rough, so listen for up to 10 seconds and keep the best. Stops there: never in the background.
@@ -72,7 +75,7 @@
       + "background:#fff;color:#1d2330;border:1px solid #c5cbd6;border-radius:8px;font:15px/1.5 system-ui,sans-serif";
     const text = document.createElement("p"), more = document.createElement("a");
     text.style.margin = "0 0 12px";
-    text.textContent = `May this website record your IP address and the pages you view here, to see which company visitors come from? It is deleted after ${DAYS} days. `;
+    text.textContent = `May this website record your IP address, the pages you view here and the link or website you came from, to see which company visitors come from? It is deleted after ${DAYS} days. `;
     more.href = `${server}/privacy`;
     more.target = "_blank";
     more.rel = "noopener";
@@ -103,12 +106,17 @@
       return saved ? Math.round(place.accuracy) : null;
     },
     async forget() {
-      if (agreed()) await send("forget");
-      write("no", DAYS);
+      const id = agreed() || leaving();
+      if (!id) { write("no", DAYS); return true; }
+      write(`no.${id}`, DAYS);  // stops recording at once, and tries again on the next page if this fails
+      const gone = await send("forget", { id });
+      if (gone) write("no", DAYS);
+      return Boolean(gone);
     },
   };
 
   if (!key) console.warn("Visitor Insights: data-key is missing");
+  else if (leaving()) window.visitorInsights.forget();
   else if (script.dataset.consent === "given") { if (!agreed()) write(newId(), DAYS); visit(); }
   else if (agreed()) visit();
   else if (!read() && !navigator.globalPrivacyControl) ask();  // a browser that says "do not track me" is not even asked

@@ -66,9 +66,10 @@ The visitor clicks "Confirm your company" and signs in. A Google Workspace accou
 | `foursquare` | Foursquare OS Places | The same as Overture, from another source. Needs a free token from [places.foursquare.com](https://places.foursquare.com) in `FOURSQUARE_TOKEN`; then Render runs it once a month too. |
 | `colleges` | Overture Maps for all of India, and [Hipo's university list](https://github.com/Hipo/university-domains-list) for official names | Colleges and universities, private and government. Render runs it once a month too. |
 | `pdl FILE` | [People Data Labs' free file](https://www.peopledatalabs.com/company-dataset), downloaded by hand | Name, website, size, industry, city |
-| `commoncrawl` | Common Crawl's list of website names | Companies all over India with a name like `erp.acme.in` on an ordinary internet line. Render runs it once a month, for 25 minutes at most. |
+| `ror` | [Research Organization Registry](https://ror.org), CC0 | Official names of about 4,300 Indian universities, colleges, laboratories and hospitals. Render runs it once a month too. |
+| `commoncrawl` | Common Crawl's list of website names | Companies all over India with a name like `erp.acme.in`, `tally.acme.in` or `library.acme.ac.in` on an ordinary internet line (`OFFICE_NAMES` lists the kinds). Render runs it once a month, for 15 minutes at most. |
 | `file FILE` | Your own `.csv` or `.txt` | Websites, and names if there is a name column |
-| `dns --limit 5000` | Public DNS | Who runs the company's DNS and mail, such as GoDaddy, Hostinger or its own server |
+| `dns --limit 5000` | Public DNS | Who runs the company's DNS and mail, such as GoDaddy, Hostinger or its own server, and the addresses it mails from |
 | `report` | | What is in the table |
 
 They write to Neon when `DATABASE_URL` is set, otherwise to `visitors.db`. Sources are joined by website, so one company is one row; a name from a source beats a name guessed from the domain. Companies confirmed by a Google sign-in are added too. Only general emails such as `info@acme.in` are kept, never one that looks like a person's.
@@ -104,19 +105,24 @@ Every check gives a clue: a company, a confidence and a reason. `evidence.py` gr
 | Signed link | high | `links.py` | The link can be forwarded |
 | Email typed on the page | high | `app.py` | Not verified, anyone can type any domain |
 | Company name typed | medium | `app.py` | Not verified |
-| Office trick: a company hostname on the same line | low; medium with 2 names | `office_hosts.py` | Few offices have one; the name can be old |
+| A company hostname on the same line, from the office trick or [Shodan InternetDB](https://internetdb.shodan.io) | low; medium with 2 names | `office_hosts.py`, `visits.py` | Few offices have one; the name can be old |
 | Several companies fit the same address or building | possible | `visits.py` | The first three are listed, but it is never counted as an answer |
 | Same browser gave an email or used a link before | high | `vid` cookie | Shared computers |
 | Location shared at one named office or college, weekdays 9:00-19:00 | low; medium after 3 different days | `office.py` | Many offices are not on the map; shared buildings give no answer |
 | Reverse DNS name of a company we know that also points back to the IP | medium | `visits.py` | Few companies set one |
 | Registered holder of the IP block | medium | `rdap.py`, `prefix2org.py` | Registry records can be old; small offices often appear under their ISP |
-| Someone else named a company from this IP | medium | `visits.py` | Shared offices |
+| Someone else named a company from this IP (IPv6: the same /64) | low; medium after 2 people or a Google sign-in | `visits.py` | Shared offices, families at home |
+| Came from a page such as `webmail.acme.in` | low | `visits.py` | Few websites are opened from there |
 | Organisation that runs the network (ASN) | low | `networks.py` | Only organisations with their own network; a small ISP can slip through |
-| IP in a range published in DNS | low | `companies.py` | Often a mail server |
+| IP in a range published in DNS, or the company's own mail server | low | `companies.py` | Often a hosting company |
+
+When the registry or reverse DNS names the visitor's own internet provider, it is only "possible": it says who sells the line. If the VPN check fails, clues from the IP count as low.
+
+`test_gaps.py` has one test for every visitor we once missed or named wrongly, and for every way we found to break the app.
 
 VPN, cloud and mobile addresses only use the clues that do not come from the IP: link, email, same browser and location. ISP, cloud and registry names are never shown as a company (`OPERATOR_WORDS` in `evidence.py`; add any ISP it misses).
 
-**RDAP** (`py rdap.py 49.36.0.1` to try one address) asks the regional registry for the smallest registered block around the IP. Answers also contain staff names, emails and phone numbers; these are never stored. A small block with no organisation word in its name may be one person's home line, so that name is dropped too. Answers are cached for 30 days. An ISP's answer is cached for that one IP only, because its block can contain smaller customer blocks.
+**RDAP** (`py rdap.py 49.36.0.1` to try one address) asks the regional registry for the smallest registered block around the IP. Answers also contain staff names, emails and phone numbers; these are never stored. A small block with no organisation word in its name may be one person's home line, so that name is dropped too. Answers are cached for 30 days. Some providers write themselves first and the customer below; that line is used only when it is surely an organisation. An ISP's answer is cached for that one IP only, because its block can contain smaller customer blocks.
 
 **Signed links:** run `py links.py --new-secret` once and set the result as `LINK_SECRET` on the server and on your computer (PowerShell: `$env:LINK_SECRET = "..."`). Then `py links.py acme.com --base https://your-site/ --days 30` prints a link for that company. Changing or extending it breaks the signature. The page removes the code from the address bar and sends it only after consent.
 

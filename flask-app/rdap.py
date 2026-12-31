@@ -58,6 +58,22 @@ def _registrant(data):
     return None
 
 
+PLACE = re.compile(r"\d|\b(road|marg|nagar|street|floor|plot|sector|near|opp|village|district|colony|tower|phase|block|estate|park)\b", re.I)
+CERTAIN = evidence.INSTITUTIONS - {"government", "ministry", "academy"} | {"ltd", "limited", "pvt", "llp"}
+
+
+def _customer(data):
+    """Some providers write themselves in the first line and the customer below: 'National Knowledge Network', then the college.
+    Only lines that are surely an organisation: the others can be an address or a person."""
+    for remark in data.get("remarks") or []:
+        if str(remark.get("title", "")).lower() == "description":
+            for line in (remark.get("description") or [])[1:5]:
+                name = re.sub(r"^\s*(customer|client|name|org(?:anisation|anization)?)\s*[:=-]\s*", "", str(line), flags=re.I).strip()
+                if CERTAIN & set(evidence.words(name)) and len(evidence.words(name)) > 1 and not PLACE.search(name) and not evidence.is_operator(name):
+                    return name[:120]
+    return None
+
+
 def _description(data):
     """APNIC (so India too) keeps the holder's name in the first 'description' line."""
     for remark in data.get("remarks") or []:
@@ -78,10 +94,12 @@ def parse(data, ip):
     kind = str(data.get("type") or "")
     holder = re.sub(r"\s*,\s*", ", ", _description(data) or _registrant(data) or "")[:120]
     size = int(end) - int(start) + 1
+    customer = _customer(data) if evidence.is_operator(holder) and size <= (4096 if start.version == 4 else 2 ** 80) else None
+    holder = customer or holder
     if holder and not evidence.looks_like_org(holder) and not evidence.is_operator(holder) \
             and size < (256 if start.version == 4 else 2 ** 80):
         holder = ""  # a tiny block with no organisation word may be one person's home line: don't keep the name
-    return {"start": str(start), "end": str(end), "size": size, "holder": holder or None,
+    return {"start": str(start), "end": str(end), "size": size, "holder": holder or None, "below": bool(customer),
             "netname": str(data.get("name") or "")[:60] if holder else None, "type": kind[:40],
             "country": str(data.get("country") or "")[:2] or None, "operator": evidence.is_operator(holder)}
 

@@ -7,7 +7,6 @@ Anyone with a Google account can be an owner, within the limits below. Two setti
 OWNER_EMAILS     our own team. Only their websites may skip the question for invited testers (data-consent="given").
 BLOCKED_EMAILS   accounts that may not use this any more.
 """
-import json
 import os
 import secrets
 from urllib.parse import urlsplit
@@ -16,16 +15,18 @@ from flask import Blueprint, Response, abort, current_app, redirect, render_temp
 
 import companies
 import google_login
+import links
 import rdap
 import store
 import visits
-from web import SCRIPT_LIMIT, base_url, client_ip, rate_limited, valid_cookie_id
+from web import SCRIPT_LIMIT, base_url, client_ip, rate_limited, read_json, valid_cookie_id
 
 pages = Blueprint("sites", __name__)
 
 
 MAX_SITES = 5              # per owner
 MAX_VISITS_A_DAY = 1000    # per website, so that one busy website cannot fill the free database
+MAX_FROM_ONE_IP = 400      # of those, so that one computer cannot use them all up; a whole college can share one address
 
 
 # ---- owners
@@ -120,16 +121,16 @@ def from_script():
     """Check a request from t.js. -> (site, cookie id, data). The key is public, so the browser's Origin must fit the site too."""
     if rate_limited(client_ip(), SCRIPT_LIMIT):
         abort(429)
-    try:
-        data = json.loads(request.get_data(as_text=True))  # sent as text/plain, which needs no extra CORS request
-    except ValueError:
-        abort(400)
-    cookie_id = valid_cookie_id(data.get("id")) if isinstance(data, dict) else None
+    data = read_json(request.get_data(as_text=True))  # sent as text/plain, which needs no extra CORS request
+    cookie_id = valid_cookie_id(data.get("id")) if data else None
     if not cookie_id or data.get("key") == store.DEMO:
         abort(400)
     with store.connect() as con:
         site = store.site_by_key(con, str(data.get("key")))
-    host = urlsplit(request.headers.get("Origin", "")).hostname or ""
+    try:
+        host = urlsplit(request.headers.get("Origin", "")).hostname or ""
+    except ValueError:
+        abort(403)
     if not site or not (host == site["domain"] or host.endswith("." + site["domain"])):
         abort(403)
     return site, cookie_id, data
@@ -146,29 +147,46 @@ def visit():
         abort(403)  # only our own experiment has testers who agreed beforehand
     ip = client_ip()
     with store.connect() as con:
-        if store.visits_today(con, site["id"]) >= MAX_VISITS_A_DAY:
+        if store.visits_today(con, site["id"]) >= MAX_VISITS_A_DAY or store.visits_today(con, site["id"], ip) >= MAX_FROM_ONE_IP:
             return done()
         known = store.recent_lookup(con, ip)
     public_ip, facts = known or visits.look_up(ip)
     details = {"location": None, "office": None, **facts, "attrs": {}, "webrtc_ips": []}
     store.clean_up()
     with store.connect() as con:
+        if store.was_forgotten(con, site["id"], cookie_id):  # while we were looking things up
+            return done()
         browser_id = store.save_browser(con, site["id"], cookie_id)
-        store.save_visit(con, site["id"], browser_id, ip, public_ip, details,
-                         page=str(data.get("page") or "/")[:300], referrer=str(data.get("referrer") or "")[:200])
+        visit_id = store.save_visit(con, site["id"], browser_id, ip, public_ip, details,
+                                    page=str(data.get("page") or "/")[:300], referrer=str(data.get("referrer") or "")[:200])
+        company = links.check(data.get("link"), os.environ.get("LINK_SECRET"))
+        if company:
+            visits.learn(con, visit_id, browser_id, company, "link", "", facts["ipinfo"])
     return done()
+
+
+def this_visit(con, site, cookie_id, data, hours):
+    """The visit a location or company belongs to: this browser's newest one on the page that sent it. None if it was too long ago."""
+    browser_id = store.find_browser(con, site["id"], cookie_id)
+    recent = [v for v in store.visits(con, site["id"], browser_id, limit=30) if v["time"] > store.in_days(-hours / 24)] if browser_id else []
+    page = data.get("page")
+    return next((v for v in recent if page and v["page"] == page), recent[0] if recent and not page else None)
 
 
 @pages.post("/t/location")
 def location():
     """The visitor pressed a "Share my location" button on the website, and allowed it in the browser."""
     site, cookie_id, data = from_script()
+    if rate_limited(client_ip(), 20, "location "):  # it uses free services with a daily limit
+        abort(429)
+    with store.connect() as con:
+        if not this_visit(con, site, cookie_id, data, hours=1):
+            return done()
     place, office = visits.look_up_place(data.get("location"), data.get("zone"))
     with store.connect() as con:
-        browser_id = store.find_browser(con, site["id"], cookie_id)
-        latest = store.visits(con, site["id"], browser_id, limit=1) if browser_id else []
-        if place and latest:
-            store.add_location(con, latest[0], place, office)
+        visit = this_visit(con, site, cookie_id, data, hours=1)  # again: it can be forgotten by now
+        if place and visit:
+            store.add_location(con, visit, place, office)
     return done()
 
 
@@ -178,11 +196,10 @@ def company():
     site, cookie_id, data = from_script()
     domain = companies.domain_of(str(data.get("company", ""))[:254])
     with store.connect() as con:
-        browser_id = store.find_browser(con, site["id"], cookie_id)
-        latest = store.visits(con, site["id"], browser_id, limit=1) if browser_id else []
-        if domain and latest:
-            v = latest[0]
-            visits.learn(con, v["id"], browser_id, domain, "email", v["public_ip"] if v["ip"] == client_ip() else "", v["ipinfo"])
+        v = this_visit(con, site, cookie_id, data, hours=24)
+        if domain and v:
+            same_line = store.line_of(v["ip"]) == store.line_of(client_ip())
+            visits.learn(con, v["id"], v["browser_id"], domain, "email", v["public_ip"] if same_line else "", v["ipinfo"])
     return done()
 
 
@@ -190,6 +207,7 @@ def company():
 def forget():
     site, cookie_id, _ = from_script()
     with store.connect() as con:
+        store.remember_forgotten(con, site["id"], cookie_id)
         browser_id = store.find_browser(con, site["id"], cookie_id)
         if browser_id:
             rdap.forget(con, {ip for ip in store.forget_browser(con, browser_id) if visits.is_public(ip)})

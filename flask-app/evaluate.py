@@ -20,7 +20,7 @@ import sys
 import app
 import evidence
 
-KINDS = {"google": "Google sign-in", "google_email": "Google email", "named": "Typed company", "link": "Signed link", "email": "Typed email", "cookie": "Same browser", "office": "Location at office", "rdns": "Reverse DNS",
+KINDS = {"google": "Google sign-in", "google_email": "Google email", "named": "Typed company", "link": "Signed link", "email": "Typed email", "cookie": "Same browser", "office": "Location at office", "referrer": "Came from their own site", "rdns": "Reverse DNS",
          "registry": "RDAP / Prefix2Org", "learned": "Learned from IP", "hostname": "Office trick", "network": "Network owner (ASN)", "dns": "DNS and SPF ranges"}
 FROM_IP = ("rdns", "registry", "learned", "hostname", "network", "dns")
 

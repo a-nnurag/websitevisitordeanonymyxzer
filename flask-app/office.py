@@ -89,12 +89,13 @@ def lookup(location, zone, own=None, near=None, now=None):
         return None
     try:
         listed = [{"name": n} for n in near(lat, lon, RADIUS)] if near else []
-        found = organisations(listed + fetch(lat, lon))
+        around = fetch(lat, lon)
+        found = organisations(listed + around)
     except (OSError, ValueError) as e:  # busy or blocked: the visit is still saved
         print(f"office lookup failed: {e!r}", flush=True)
         return None
     source = "company list" if listed else "OpenStreetMap"
-    if len(found) > 1:
+    if len(found) > 1 or (found and any(t.get("office") in SHARED for t in listed + around)):  # a coworking space has more companies than the map shows
         return {"name": None, "nearby": found[:3], "count": len(found), "source": source}  # nearest first
     return {"name": found[0], "source": source} if found else None
 
