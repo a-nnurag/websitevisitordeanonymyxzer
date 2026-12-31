@@ -15,7 +15,7 @@ services:
       - key: GOOGLE_CLIENT_SECRET
         sync: false
       - key: OWNER_EMAILS
-        sync: false # Google accounts that may add websites, comma separated
+        sync: false # our own team; only their websites may skip the question for invited testers
       - key: FOURSQUARE_TOKEN
         sync: false # free, from places.foursquare.com; adds their companies when Render builds
       - key: LINK_SECRET

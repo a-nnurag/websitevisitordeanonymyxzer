@@ -24,7 +24,8 @@ Enter them on Render under Environment, never in the code.
 |---|---|
 | `DATABASE_URL` | Permanent storage. Make a free project on neon.com and copy the **pooled** connection string (the host contains `-pooler`). |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Google sign-in. In the Google Cloud console: Google Auth Platform, create a client of type "Web application", and add the redirect addresses `https://YOUR-APP.onrender.com/login/google/callback` and `http://localhost:5000/login/google/callback`. Choose the audience "External". We ask only for the email address, so any Google user can sign in without the app being published or verified. |
-| `OWNER_EMAILS` | Google accounts that may add websites, comma separated. Without it nobody can. |
+| `OWNER_EMAILS` | Our own team's Google accounts, comma separated. Anyone can add up to 5 websites, but only the team's websites may skip the question for invited testers. |
+| `BLOCKED_EMAILS` | Google accounts that may no longer add or see websites, comma separated. |
 | `FOURSQUARE_TOKEN` | Foursquare as an extra source of companies. |
 | `PUBLIC_URL` | Your address, if it is not the Render one (ngrok or your own domain). |
 
@@ -82,7 +83,7 @@ Open `/sites`, sign in, add a website and paste the line it shows:
 <script src="https://YOUR-APP.onrender.com/t.js" data-key="pk_..." defer></script>
 ```
 
-It asks first. Before "Accept" it stores and sends nothing, and it stays silent in browsers that send Global Privacy Control. Then it sends the page path, the name of the previous website and a random ID from a cookie of that website, so nobody is followed from one website to another. The owner sees time, company, page and city, not the IP address. The city comes from the IP address and is often wrong, so a website can add a button that calls `visitorInsights.location()`: the browser asks, and only then is the exact place saved with the visit. A website can serve its own copy of `t.js` with `data-server` set to our address, so the question appears even while our server sleeps. With `data-consent="given"` there is no question; that is only for people who already agreed, such as invited testers. The server accepts data only from the registered domain (the browser's `Origin` header); a program can fake that header, so treat the numbers as estimates. To try it, add the website `localhost`, save the line in an `index.html` and run `python3 -m http.server 8000` in that folder.
+It asks first. Before "Accept" it stores and sends nothing, and it stays silent in browsers that send Global Privacy Control. Then it sends the page path, the name of the previous website and a random ID from a cookie of that website, so nobody is followed from one website to another. The owner sees time, company, page and city, not the IP address. The city comes from the IP address and is often wrong, so a website can add a button that calls `visitorInsights.location()`: the browser asks, and only then is the exact place saved with the visit. A website can serve its own copy of `t.js` with `data-server` set to our address, so the question appears even while our server sleeps. With `data-consent="given"` there is no question; that is only for people who already agreed, such as invited testers, and the server refuses it unless the website's owner is in `OWNER_EMAILS`. The server accepts data only from the registered domain (the browser's `Origin` header); a program can fake that header, so treat the numbers as estimates. To try it, add the website `localhost`, save the line in an `index.html` and run `python3 -m http.server 8000` in that folder.
 
 ## The office trick
 

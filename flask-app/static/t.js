@@ -8,7 +8,7 @@
 // Two optional attributes:
 //   data-server="https://OUR-SERVER"   when the website serves its own copy of this file, so the question appears at once
 //   data-consent="given"               when the visitor already agreed somewhere else, such as testers who joined an experiment.
-//                                      Then there is no question. Never set it for visitors who were not asked.
+//                                      Then there is no question. Our server refuses it, except for our own team's websites.
 //
 // For the website's own code:
 //   visitorInsights.email("priya@acme.in")   after someone gives a work email in a form; only "acme.in" is sent
@@ -47,7 +47,7 @@
     let referrer = "";
     try { referrer = new URL(document.referrer).hostname; } catch { /* opened directly */ }
     if (referrer === location.hostname) referrer = "";
-    return send("visit", { page: location.pathname, referrer });  // no ?query: it can hold personal data
+    return send("visit", { page: location.pathname, referrer, invited: script.dataset.consent === "given" || undefined });  // no ?query: it can hold personal data
   }
 
   // The first answer is often rough, so listen for up to 10 seconds and keep the best. Stops there: never in the background.

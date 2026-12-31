@@ -11,6 +11,7 @@ import evaluate
 import google_login
 import office_hosts
 import rdap
+import sites
 import store
 import visits
 import web
@@ -29,7 +30,7 @@ new_database("google")
 c = new()
 assert c.get("/login/google").status_code == 404 and c.get("/login/google/callback").status_code == 404  # no settings: no sign-in
 assert c.post("/collect", json=body).json["can_sign_in"] is False
-os.environ.update(GOOGLE_CLIENT_ID="our-app", GOOGLE_CLIENT_SECRET="hidden", OWNER_EMAILS="Me@college.ac.in, other@x.in")
+os.environ.update(GOOGLE_CLIENT_ID="our-app", GOOGLE_CLIENT_SECRET="hidden", OWNER_EMAILS="Me@college.ac.in, other@x.in", BLOCKED_EMAILS="Stranger@y.in")
 
 reply = {}  # what "Google" will answer
 
@@ -119,7 +120,7 @@ new_database("sites")
 owner, stranger = new(), new()
 assert "Sign in with Google" in text(owner.get("/sites")) and owner.post("/sites", data={"domain": "a.in"}).status_code == 403
 sign_in(stranger, "owner", sub="g-9", email="stranger@y.in")
-assert "not on the list" in text(stranger.get("/sites")) and stranger.post("/sites", data={"domain": "a.in"}).status_code == 403
+assert "cannot be used here" in text(stranger.get("/sites")) and stranger.post("/sites", data={"domain": "a.in"}).status_code == 403
 sign_in(owner, "owner", sub="g-2", email="me@college.ac.in", hd="college.ac.in")
 owner.post("/sites", data={"domain": "not a domain"})
 assert "such as shop.com" in text(owner.get("/sites"))
@@ -178,21 +179,35 @@ assert "acme.in" in site_page and "/pricing" in site_page and "google.com" in si
 assert "Another visitor on this IP gave this company" in site_page and "nobody.in" not in site_page and "203.0.113.50" not in site_page
 assert "pricing" not in text(c.get("/dashboard"))  # our own page shows only its own visits
 
-os.environ["OWNER_EMAILS"] += ",second@x.in"
 second = new()
 sign_in(second, "owner", sub="g-3", email="second@x.in")
 for r in (second.get("/sites/2"), second.post("/sites/2/delete"), new().get("/sites/2"), owner.get("/sites/1"), owner.post("/sites/1/delete")):
     assert r.status_code == 404  # someone else's website, or our own page
-os.environ["OWNER_EMAILS"] = "second@x.in"
-assert owner.get("/sites/2").status_code == 404  # taken off the list: locked out at once
-os.environ["OWNER_EMAILS"] = "me@college.ac.in"
+os.environ["BLOCKED_EMAILS"] = "me@college.ac.in"
+assert owner.get("/sites/2").status_code == 404  # blocked: locked out at once
+os.environ["BLOCKED_EMAILS"] = ""
+
+for n in range(6):  # anyone may add websites, up to five
+    second.post("/sites", data={"domain": f"shop{n}.in"})
+page = text(second.get("/sites"))
+assert "shop4.in" in page and "shop5.in" not in page and "up to 5 websites" in page
+key, mine = page.split('data-key="')[1].split('"')[0], key
+theirs = {"Origin": "https://shop0.in"}
+assert send("visit", theirs, invited=True).status_code == 403 and send("visit", theirs).status_code == 204  # not our team: must ask
+key = mine
+assert send("visit", invited=True, page="/tester").status_code == 204  # our team's own experiment
+sites.MAX_VISITS_A_DAY = 3
+assert send("visit", page="/too-many").status_code == 204
+with store.connect() as con:
+    assert [v["page"] for v in store.visits(con, 2)] == ["/tester", "/<img>", "/contact", "/pricing"]
+sites.MAX_VISITS_A_DAY = 1000
 
 assert send("forget").status_code == 204
 with store.connect() as con:
     assert [v["page"] for v in store.visits(con, 2)] == ["/<img>"] and con.all("SELECT * FROM ip_links") == con.all("SELECT * FROM claims") == []
 owner.post("/sites/2/delete")
 with store.connect() as con:
-    assert store.visits(con, 2) == [] and len(con.all("SELECT * FROM sites")) == 1
+    assert store.visits(con, 2) == [] and len(con.all("SELECT * FROM sites")) == 6  # our own page and the other owner's five
 owner.post("/logout")
 assert "Sign in with Google" in text(owner.get("/sites"))
 

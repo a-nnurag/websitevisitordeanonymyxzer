@@ -3,7 +3,9 @@
 An owner signs in with Google, adds a website, and pastes one line into it. static/t.js then asks each visitor, and only
 after "Accept" sends their page views here. An owner sees the visits to their own sites only, without IP addresses.
 
-OWNER_EMAILS (comma separated) says who may be an owner, so a public demo does not become a tracking service for strangers.
+Anyone with a Google account can be an owner, within the limits below. Two settings, both comma separated:
+OWNER_EMAILS     our own team. Only their websites may skip the question for invited testers (data-consent="given").
+BLOCKED_EMAILS   accounts that may not use this any more.
 """
 import json
 import os
@@ -22,16 +24,23 @@ from web import SCRIPT_LIMIT, base_url, client_ip, rate_limited, valid_cookie_id
 pages = Blueprint("sites", __name__)
 
 
+MAX_SITES = 5              # per owner
+MAX_VISITS_A_DAY = 1000    # per website, so that one busy website cannot fill the free database
+
+
 # ---- owners
 
+def listed(email, setting):
+    return (email or "").lower() in {e.strip().lower() for e in os.environ.get(setting, "").split(",") if e.strip()}
+
+
 def may_own(email):
-    allowed = {e.strip().lower() for e in os.environ.get("OWNER_EMAILS", "").split(",") if e.strip()}
-    return bool(email) and email in allowed
+    return bool(email) and not listed(email, "BLOCKED_EMAILS")
 
 
 def sign_in(account):
     if not may_own(account["email"]):
-        session["problem"] = "This Google account is not on the list of website owners (OWNER_EMAILS)."
+        session["problem"] = "This Google account cannot be used here."
         return
     with store.connect() as con:
         owner_id = store.save_owner(con, account["google_id"], account["email"])
@@ -40,7 +49,7 @@ def sign_in(account):
 
 
 def owner():
-    """The signed-in owner's id. The list is checked every time, so removing an email locks that person out at once."""
+    """The signed-in owner's id. Checked every time, so blocking an email locks that person out at once."""
     return session.get("owner_id") if may_own(session.get("email")) else None
 
 
@@ -69,6 +78,9 @@ def add_site():
         session["problem"] = "Please type a website address such as shop.com."
         return redirect("/sites")
     with store.connect() as con:
+        if len(store.sites_of(con, owner())) >= MAX_SITES:
+            session["problem"] = f"You can add up to {MAX_SITES} websites. Delete one first."
+            return redirect("/sites")
         store.add_site(con, owner(), domain, "pk_" + secrets.token_urlsafe(12))
     return redirect("/sites")
 
@@ -130,8 +142,12 @@ def done():
 @pages.post("/t/visit")
 def visit():
     site, cookie_id, data = from_script()
+    if data.get("invited") and not listed(site["owner_email"], "OWNER_EMAILS"):
+        abort(403)  # only our own experiment has testers who agreed beforehand
     ip = client_ip()
     with store.connect() as con:
+        if store.visits_today(con, site["id"]) >= MAX_VISITS_A_DAY:
+            return done()
         known = store.recent_lookup(con, ip)
     public_ip, facts = known or visits.look_up(ip)
     details = {"location": None, "office": None, **facts, "attrs": {}, "webrtc_ips": []}

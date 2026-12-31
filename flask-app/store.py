@@ -175,10 +175,14 @@ def sites_of(con, owner_id):
 
 
 def site_by_key(con, public_key):
-    return con.one("SELECT * FROM sites WHERE public_key = ?", (public_key,))
+    return con.one("SELECT sites.*, owners.email AS owner_email FROM sites LEFT JOIN owners ON owners.id = owner_id WHERE public_key = ?", (public_key,))
 
 
 # ---- browsers and visits
+
+def visits_today(con, site_id):
+    return con.one("SELECT COUNT(*) AS n FROM visits WHERE site_id = ? AND time > ?", (site_id, in_days(-1)))["n"]
+
 
 def find_browser(con, site_id, cookie_id):
     row = con.one("SELECT id FROM browsers WHERE site_id = ? AND cookie_id = ?", (site_id, cookie_id)) if cookie_id else None
