@@ -88,4 +88,8 @@ entropy-weighted fingerprint matching (ch.4 #3).
 ---
 
 *See also `deanonymization-threat-model.md` and `browser-tracking-reference/` for the
-defensive threat model these optimisations sit alongside.*
+defensive threat model these optimisations sit alongside, and the industry/technique research:
+`industry-visitor-identification.md` (how B2B/B2C visitor-ID vendors work),
+`corporate-vpn-egress.md` (when corporate VPN/SASE egress identifies a company), and
+`identity-graphs-architecture-and-breakpoints.md` (identity-resolution architecture, failure
+modes, and how to evaluate one safely on synthetic/consented data).*
